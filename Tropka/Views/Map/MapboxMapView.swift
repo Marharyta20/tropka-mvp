@@ -27,6 +27,13 @@ struct MapboxMapView: UIViewRepresentable {
     /// Remove before release; see PRE-RELEASE.md.
     var zoomInTrigger: Int = 0
     var zoomOutTrigger: Int = 0
+    /// Bumped to fly back to the city overview.
+    var showCityTrigger: Int = 0
+    /// Told when the camera crosses in or out of the area the catalogue covers,
+    /// so the screen can offer a way back. Only the crossing is reported, not
+    /// every frame: this reaches SwiftUI state, and a map that re-renders the
+    /// whole view on every pan is a map that stutters.
+    var onFarFromCityChanged: ((Bool) -> Void)?
     /// Which way the basemap is lit. Passed in from the environment rather than
     /// read from the trait collection, so SwiftUI re-runs `updateUIView` by
     /// itself when the phone changes appearance.
@@ -69,6 +76,8 @@ struct MapboxMapView: UIViewRepresentable {
         context.coordinator.recenterIfNeeded(trigger: recenterTrigger)
         context.coordinator.focusIfNeeded(trigger: focusTrigger, on: places)
         context.coordinator.zoomIfNeeded(inTrigger: zoomInTrigger, outTrigger: zoomOutTrigger)
+        context.coordinator.onFarFromCityChanged = onFarFromCityChanged
+        context.coordinator.showCityIfNeeded(trigger: showCityTrigger)
         context.coordinator.setColorScheme(colorScheme)
     }
 
@@ -76,6 +85,7 @@ struct MapboxMapView: UIViewRepresentable {
 
     final class Coordinator: NSObject, CLLocationManagerDelegate {
         var onPinTapped: ((Place) -> Void)?
+        var onFarFromCityChanged: ((Bool) -> Void)?
 
         private weak var mapView: MapboxMaps.MapView?
         private var pins: PointAnnotationManager?
@@ -88,6 +98,9 @@ struct MapboxMapView: UIViewRepresentable {
         private var lastFocusTrigger = 0
         private var lastZoomInTrigger = 0
         private var lastZoomOutTrigger = 0
+        private var lastShowCityTrigger = 0
+        /// What was last reported, so only a crossing is published.
+        private var reportedFarFromCity: Bool?
 
         /// Following the user is only useful where there is something to see. Until
         /// the catalogue covers more than one city, a visitor opening the app from
@@ -168,6 +181,7 @@ struct MapboxMapView: UIViewRepresentable {
 
             mapView.mapboxMap.onMapIdle.observe { [weak self] _ in
                 self?.render()
+                self?.reportDistanceFromCity()
             }.store(in: &cancelables)
 
             // Camera movement, not only the end of it.
@@ -274,6 +288,32 @@ struct MapboxMapView: UIViewRepresentable {
             cachedZoomStep = .min
             openGroup = nil
             render()
+        }
+
+        /// Whether the camera has wandered off the part of the world this app
+        /// knows anything about. Reported on settling rather than continuously.
+        private func reportDistanceFromCity() {
+            guard let mapView else { return }
+            let centre = mapView.mapboxMap.cameraState.center
+            let here = CLLocation(latitude: centre.latitude, longitude: centre.longitude)
+            let far = here.distance(from: Self.warsaw) > Self.cityRadius
+            guard far != reportedFarFromCity else { return }
+            reportedFarFromCity = far
+            onFarFromCityChanged?(far)
+        }
+
+        func showCityIfNeeded(trigger: Int) {
+            guard trigger != lastShowCityTrigger else { return }
+            lastShowCityTrigger = trigger
+            guard let mapView else { return }
+            // Leaves any follow state behind — otherwise the puck would pull the
+            // camera straight back off the city.
+            mapView.viewport.idle()
+            hasDecidedOpeningCamera = true
+            mapView.camera.fly(
+                to: CameraOptions(center: Self.warsaw.coordinate, zoom: 12.5),
+                duration: 0.8
+            )
         }
 
         func recenterIfNeeded(trigger: Int) {

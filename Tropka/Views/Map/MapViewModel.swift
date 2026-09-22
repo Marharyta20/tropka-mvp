@@ -64,6 +64,19 @@ final class MapViewModel: ObservableObject {
 
     // MARK: - Loading
 
+    /// Re-reads the catalogue without emptying what is on screen first.
+    ///
+    /// `loadPlaces(force:)` clears `places` before fetching, which blanks every
+    /// pin for the length of a paginated download — fine for a retry after an
+    /// error, wrong for a refresh nobody asked for. This swaps the list only once
+    /// the new one has arrived, and the map's own comparison then does nothing at
+    /// all when the ids are unchanged, which is the usual case.
+    func refreshQuietly() async {
+        guard loadTask == nil else { return }
+        guard let fresh = try? await fetchAllPlaces() else { return }
+        places = fresh
+    }
+
     func loadPlaces(force: Bool = false) {
         if force { places = [] }
         guard places.isEmpty else { return }

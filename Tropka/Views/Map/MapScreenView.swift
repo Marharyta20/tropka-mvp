@@ -22,10 +22,20 @@ struct MapScreenView: View {
     @State private var focusTrigger = 0
     @State private var zoomInTrigger = 0
     @State private var zoomOutTrigger = 0
+    @State private var showCityTrigger = 0
+    /// The camera has left the area the catalogue covers.
+    @State private var isFarFromCity = false
     @State private var searchDebounce: Task<Void, Never>?
 
     /// Bumped by tapping the Map tab while already on it — see `TabReselect`.
     @Environment(\.tabReselect) private var tabReselect
+
+    @Environment(\.scenePhase) private var scenePhase
+    /// When the map was last left, so a long absence can refresh the catalogue.
+    @State private var leftAt: Date?
+    /// Long enough that switching tabs to check something and coming back costs
+    /// nothing, short enough that a map left overnight is not showing yesterday.
+    private static let staleAfter: TimeInterval = 10 * 60
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
@@ -45,6 +55,8 @@ struct MapScreenView: View {
                 focusTrigger: focusTrigger,
                 zoomInTrigger: zoomInTrigger,
                 zoomOutTrigger: zoomOutTrigger,
+                showCityTrigger: showCityTrigger,
+                onFarFromCityChanged: { isFarFromCity = $0 },
                 colorScheme: colorScheme
             )
             .ignoresSafeArea()
@@ -66,6 +78,7 @@ struct MapScreenView: View {
             .padding(.top, 6)
         }
         .overlay(alignment: .bottomTrailing) { mapControls }
+        .overlay(alignment: .bottom) { backToCityPill }
         .sheet(item: $selectedPlace, onDismiss: presentQueuedPlace) { place in
             PlaceSheet(place: place)
                 .presentationDetents([.height(210), .medium, .large], selection: $placeDetent)
@@ -94,6 +107,7 @@ struct MapScreenView: View {
         // it, and there is no back button to undo a jump. The locate button is
         // already there for anyone who does want to come back to themselves, so
         // moving the camera here would only take something away.
+        .animation(.easeInOut(duration: 0.2), value: isFarFromCity)
         .onChange(of: tabReselect) { _, _ in
             selectedPlace = nil
             queuedPlace = nil
@@ -101,7 +115,20 @@ struct MapScreenView: View {
             vm.searchQuery = ""
             vm.selectedCategories = Set(PlaceCategory.allCases)
         }
-        .onAppear { vm.loadPlaces() }
+        .onAppear {
+            vm.loadPlaces()
+            refreshIfStale()
+        }
+        .onDisappear { leftAt = Date() }
+        // Backgrounding the app counts as leaving: coming back to it an hour
+        // later is the case this is for.
+        .onChange(of: scenePhase) { _, phase in
+            switch phase {
+            case .background: leftAt = Date()
+            case .active:     refreshIfStale()
+            default:          break
+            }
+        }
     }
 
     // MARK: - Presenting a place
@@ -111,6 +138,19 @@ struct MapScreenView: View {
     /// the detent binding while it is presented is ignored. Only a fresh
     /// presentation opens at the first detent reliably, so tapping a second pin
     /// closes the open card and reopens it for the new place.
+    /// Re-reads the catalogue after a long enough absence, and does nothing else.
+    ///
+    /// Deliberately no camera. A map has no "start" that beats where the person
+    /// left it: sending them back to their own location strands anybody outside
+    /// Warsaw on an empty map, and pulling back to the city throws away the
+    /// street they were reading. What actually goes out of date here is the
+    /// data, so that is all this touches.
+    private func refreshIfStale() {
+        guard let leftAt, Date().timeIntervalSince(leftAt) >= Self.staleAfter else { return }
+        self.leftAt = nil
+        Task { await vm.refreshQuietly() }
+    }
+
     private func show(_ place: Place) {
         guard selectedPlace != nil else {
             placeDetent = .height(210)
@@ -129,6 +169,33 @@ struct MapScreenView: View {
     }
 
     // MARK: - Controls
+
+    /// Offered, not done.
+    ///
+    /// Outside Warsaw the map is empty, and no amount of waiting fixes that —
+    /// which is why this is tied to where the camera is rather than to a timer.
+    /// It is also why it is a button: somebody looking at Amsterdam may have
+    /// meant to, and a map that pulls itself back while you are reading it is
+    /// worse than one that waits to be asked.
+    @ViewBuilder
+    private var backToCityPill: some View {
+        if isFarFromCity && selectedPlace == nil {
+            Button {
+                Analytics.track(.mapZoomed, ["direction": "out", "reason": "back_to_city"])
+                showCityTrigger += 1
+            } label: {
+                Label("Show Warsaw", systemImage: "arrow.uturn.backward")
+                    .font(.subheadline.bold())
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 10)
+                    .background(.regularMaterial, in: Capsule())
+                    .shadow(color: .black.opacity(0.15), radius: 10, y: 4)
+            }
+            .buttonStyle(.plain)
+            .padding(.bottom, 16)
+            .transition(.opacity.combined(with: .move(edge: .bottom)))
+        }
+    }
 
     private var searchField: some View {
         HStack(spacing: 8) {
