@@ -7,7 +7,7 @@ struct TipDetailView: View {
     let tip: Tip
 
     @Environment(\.dismiss) private var dismiss
-    @StateObject private var draftStore = RouteDraftStore.shared
+    @StateObject private var draft = DraftRouteStore.shared
 
     @State private var page = 0
     @State private var showEditor = false
@@ -49,7 +49,10 @@ struct TipDetailView: View {
                 RouteEditorView(
                     mode: .create,
                     prefillTitle: tip.title,
-                    prefillDescription: "Built from the Tropka tip “\(tip.title)”."
+                    prefillDescription: "Built from the Tropka tip “\(tip.title)”.",
+                    prefillStops: allPlaces.map {
+                        DraftStop(placeID: $0.id, name: $0.name, photoURL: $0.photoURL)
+                    }
                 )
             }
         }
@@ -85,8 +88,8 @@ struct TipDetailView: View {
     /// a route instead of in nothing.
     private var buildRouteBar: some View {
         Button {
-            if draftStore.isEmpty {
-                startRoute(keepingDraft: true)
+            if draft.isEmpty {
+                startNewRoute()
             } else {
                 askAboutDraft = true
             }
@@ -105,18 +108,18 @@ struct TipDetailView: View {
         // modifier; hung on a container it comes out across the middle of the
         // screen pointing at nothing.
         //
-        // The draft may already hold places collected on the map, and draining
-        // it would silently mix them into this route.
-        .confirmationDialog("You already have \(draftStore.count) place\(draftStore.count == 1 ? "" : "s") in a draft",
+        // There is already a draft on the go, and this tip's places have to go
+        // somewhere. Neither answer is obviously right, so it is asked rather
+        // than guessed — and nothing is thrown away either way: a new route
+        // leaves the existing draft exactly where it is.
+        .confirmationDialog("You already have a draft with \(draft.count) place\(draft.count == 1 ? "" : "s")",
                             isPresented: $askAboutDraft,
                             titleVisibility: .visible) {
-            Button("Add these to my draft") { startRoute(keepingDraft: true) }
-            Button("Start fresh with this tip", role: .destructive) {
-                startRoute(keepingDraft: false)
-            }
+            Button("Add these to my draft") { Task { await addToDraft() } }
+            Button("Start a separate route") { startNewRoute() }
             Button("Cancel", role: .cancel) { }
         } message: {
-            Text("Starting fresh throws those away.")
+            Text("Your draft stays either way.")
         }
         .padding(.horizontal, 20)
         .padding(.top, 8)
@@ -126,18 +129,36 @@ struct TipDetailView: View {
 
     // MARK: - Actions
 
-    private func startRoute(keepingDraft: Bool) {
-        if !keepingDraft { draftStore.clear() }
+    /// Opens the editor on a brand-new route carrying this tip's places. They
+    /// are handed to the editor rather than written anywhere: nothing exists
+    /// until the author saves, which is what "start a route" should mean.
+    private func startNewRoute() {
+        track(keptDraft: false)
+        showEditor = true
+    }
+
+    /// Appends the tip's places to the draft that is already open, which is a
+    /// real route — so this writes, and can fail.
+    private func addToDraft() async {
         for place in allPlaces {
-            draftStore.add(placeID: place.id, name: place.name, photoURL: place.photoURL)
+            do {
+                try await draft.add(placeID: place.id, photoURL: place.photoURL)
+            } catch {
+                // One place failing should not abandon the rest; the count on
+                // screen tells the author what actually landed.
+                print("TipDetailView: could not add place \(place.id) to the draft:", error)
+            }
         }
+        track(keptDraft: true)
+    }
+
+    private func track(keptDraft: Bool) {
         Analytics.track(.tipRouteStarted, [
             "tip_id": tip.id,
             "tip_title": tip.title,
             "place_count": allPlaces.count,
-            "kept_draft": keepingDraft
+            "kept_draft": keptDraft
         ])
-        showEditor = true
     }
 }
 

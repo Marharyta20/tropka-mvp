@@ -116,6 +116,9 @@ extension Analytics {
 
         // Navigation
         case tabSwitched        = "tab_switched"
+        // How often people use the way back to the top of a tab — and so whether
+        // anybody knows it is there.
+        case tabReselected     = "tab_reselected"
 
         // Explore
         case exploreSearched    = "explore_searched"

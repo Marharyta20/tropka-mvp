@@ -31,6 +31,24 @@ final class PlacesFeedViewModel: ObservableObject {
         openNowOnly ? places.filter { $0.isOpenNow == true } : places
     }
 
+    /// Points the feed at a new filter from outside it, before it is shown.
+    ///
+    /// Setting `categories` directly is not enough when the list is not on
+    /// screen: the view's `onChange` that reloads on a new filter only runs while
+    /// the view exists, and its `.task` reloads only an empty list. Open Landmark,
+    /// go back, tap Shop, and the feed came up still holding the Landmark page it
+    /// had loaded — under a title that said "Shop".
+    ///
+    /// Emptying it here does both jobs: `.task` sees an empty list and reloads,
+    /// and `hasLoaded` going false puts the spinner up instead of letting the old
+    /// category's places show for a frame under the new name.
+    func prepare(categories: Set<PlaceCategory>) {
+        query = ""
+        self.categories = categories
+        places = []
+        hasLoaded = false
+    }
+
     func reload() async {
         generation += 1
         // Any page still in flight belongs to the previous query. Releasing the

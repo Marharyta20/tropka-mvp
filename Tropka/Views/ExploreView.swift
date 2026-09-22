@@ -30,6 +30,13 @@ struct ExploreView: View {
     @State private var placeResults: [PlacePick] = []
 
     @State private var nearbyPlaces: [PlaceDetails] = []
+
+    /// Bumped by tapping the Explore tab while already on it.
+    @Environment(\.tabReselect) private var tabReselect
+    /// The stack's identity. Changing it rebuilds the stack from its root, which
+    /// is the only way to pop the `NavigationLink { … }` pushes this screen uses:
+    /// they carry no value, so there is no path to clear.
+    @State private var stackID = UUID()
     @ObservedObject private var location = NearbyLocation.shared
     @ObservedObject private var preferences = UserPreferences.shared
 
@@ -123,7 +130,7 @@ struct ExploreView: View {
                         Analytics.track(.routeEditorOpened, [
                             "mode": "create",
                             "source": Analytics.Source.explore.rawValue,
-                            "draft_size": RouteDraftStore.shared.count
+                            "draft_size": DraftRouteStore.shared.count
                         ])
                         showNewRoute = true
                     } label: {
@@ -152,7 +159,9 @@ struct ExploreView: View {
                                 prompt: "Search places")
             }
         }
+        .id(stackID)
         .trackScreen("Explore")
+        .onChange(of: tabReselect) { _, _ in returnToTop() }
         .onChange(of: searchText) { _, newValue in
             scheduleRouteSearchEvent(newValue)
             schedulePlaceSearch(newValue)
@@ -252,6 +261,24 @@ struct ExploreView: View {
         )) ?? []
     }
 
+    /// Back to the home screen as it looks on first opening.
+    ///
+    /// Everything in one callback on purpose. The pushes driven by state —
+    /// the catalogue, the route editor — have to be cleared in the same update
+    /// that rebuilds the stack, or the fresh stack would find them still set and
+    /// push them straight back.
+    ///
+    /// The search and the tag go too: "the home screen" is the unfiltered one,
+    /// and a tab tap that left a half-typed query in place would look as if it
+    /// had not worked.
+    private func returnToTop() {
+        catalogue = nil
+        showNewRoute = false
+        searchText = ""
+        selectedTag = nil
+        stackID = UUID()
+    }
+
     private func openCatalogue(_ category: PlaceCategory?) {
         Analytics.track(.categoryOpened, [
             "category": category?.displayName ?? "all",
@@ -259,9 +286,9 @@ struct ExploreView: View {
         ])
         // The pushed list is a screen of its own, with its own search. Carrying
         // the home query into it would silently filter a catalogue the user
-        // opened to browse.
-        placesVM.categories = category.map { [$0] } ?? []
-        placesVM.query = ""
+        // opened to browse. `prepare` rather than setting the filter directly —
+        // see there for why that showed the previous category's places.
+        placesVM.prepare(categories: category.map { [$0] } ?? [])
         catalogue = CatalogueRoute(title: category?.displayName ?? "All places")
     }
 

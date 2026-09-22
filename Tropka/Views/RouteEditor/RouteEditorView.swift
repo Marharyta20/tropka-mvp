@@ -30,11 +30,14 @@ struct RouteEditorView: View {
     /// trailing-closure call sites keep binding to it.
     var prefillTitle: String?
     var prefillDescription: String?
+    /// Stops to start a new route with — today, the places in a tip. Passed in
+    /// rather than read from a shared pile: places collected by "Add to route"
+    /// now go straight into a real draft route, so there is no pile left to read.
+    var prefillStops: [DraftStop] = []
     /// Called after a successful save so the caller can refresh its list.
     var onSaved: (() -> Void)?
 
     @Environment(\.dismiss) private var dismiss
-    @StateObject private var draftStore = RouteDraftStore.shared
 
     @State private var title = ""
     @State private var routeDescription = ""
@@ -307,14 +310,11 @@ struct RouteEditorView: View {
     private func load() async {
         switch mode {
         case .create:
-            // Pick up anything collected before the editor was opened — places
-            // tapped on the map, or every place in a tip.
+            // Whatever the caller wants this route to start with — today, the
+            // places in a tip. Places tapped on the map no longer arrive here:
+            // they go into a real draft route, which opens in `.edit` mode.
             guard stops.isEmpty else { return }
-            // Copy, do not drain. Draining here meant that opening the editor and
-            // backing out without saving threw away everything the author had
-            // collected on the map, with no prompt and no undo. The store is
-            // cleared once the route exists — see `save()`.
-            stops = draftStore.stops
+            stops = prefillStops
             if title.isEmpty, let prefillTitle { title = prefillTitle }
             if routeDescription.isEmpty, let prefillDescription { routeDescription = prefillDescription }
 
@@ -383,8 +383,6 @@ struct RouteEditorView: View {
                                                        stops: stops)
                 properties["route_id"] = id
                 Analytics.track(.routeCreated, properties)
-                // The collected places are now stops on a real route.
-                draftStore.clear()
                 // Asked here and nowhere else. The author has just published
                 // something other people can review, so "tell me when they do"
                 // is an offer rather than an interruption — and iOS shows this
@@ -406,6 +404,10 @@ struct RouteEditorView: View {
                 Analytics.track(.routeUpdated, properties)
             }
 
+            // Saving may have ended the open draft — renaming it is exactly
+            // what graduates it from basket to route — so the store re-checks
+            // rather than assuming it is still there.
+            DraftRouteStore.shared.reload()
             onSaved?()
             dismiss()
         } catch {

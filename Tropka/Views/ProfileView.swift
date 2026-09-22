@@ -20,6 +20,11 @@ struct ProfileView: View {
     @State private var showNewRoute = false
     @State private var showAvatarPicker = false
 
+    /// Bumped by tapping the Profile tab while already on it — see `TabReselect`.
+    @Environment(\.tabReselect) private var tabReselect
+    /// Rebuilding the stack is what pops the value-less `NavigationLink` pushes.
+    @State private var stackID = UUID()
+
     enum Tab: CaseIterable {
         case saved, created, walked, reviews
 
@@ -74,6 +79,16 @@ struct ProfileView: View {
                 }
             }
             .trackScreen("Profile")
+        }
+        .id(stackID)
+        // Cleared in the same update that rebuilds the stack, or the new stack
+        // would find Settings still requested and push it straight back. Which
+        // list is showing — saved, walked, created — is left alone: that is a
+        // choice on this screen, not a screen deeper in.
+        .onChange(of: tabReselect) { _, _ in
+            showSettings = false
+            showNewRoute = false
+            stackID = UUID()
         }
         .sheet(isPresented: $showAvatarPicker) {
             AvatarPickerView(current: vm.avatarValue) { avatar in
@@ -336,7 +351,7 @@ struct ProfileView: View {
                 Button {
                     Analytics.track(.routeEditorOpened, [
                         "mode": "create",
-                        "draft_size": RouteDraftStore.shared.count
+                        "draft_size": DraftRouteStore.shared.count
                     ])
                     showNewRoute = true
                 } label: {
@@ -374,7 +389,7 @@ struct ProfileView: View {
                     Button("New route") {
                         Analytics.track(.routeEditorOpened, [
                             "mode": "create",
-                            "draft_size": RouteDraftStore.shared.count
+                            "draft_size": DraftRouteStore.shared.count
                         ])
                         showNewRoute = true
                     }
@@ -385,7 +400,11 @@ struct ProfileView: View {
         .alert("Delete this route?", isPresented: $showCreatedDeleteConfirm) {
             Button("Delete", role: .destructive) {
                 guard let route = pendingCreatedDelete else { return }
-                Task { await vm.deleteCreated(routeID: route.id) }
+                Task {
+                    await vm.deleteCreated(routeID: route.id)
+                    // It may have been the open draft.
+                    DraftRouteStore.shared.reload()
+                }
             }
             Button("Cancel", role: .cancel) { pendingCreatedDelete = nil }
         } message: {
@@ -407,9 +426,10 @@ struct ProfileView: View {
                 Text("New route")
                     .font(.subheadline.bold())
                     .foregroundColor(.primary)
-                Text(RouteDraftStore.shared.isEmpty
-                     ? "Pick places and put them in order"
-                     : "\(RouteDraftStore.shared.count) place\(RouteDraftStore.shared.count == 1 ? "" : "s") waiting from the map")
+                // No longer reports a hidden pile of collected places: those
+                // go into a real draft route now, which is sitting in this very
+                // list with a Draft badge on it.
+                Text("Pick places and put them in order")
                     .font(.caption)
                     .foregroundColor(.secondary)
             }

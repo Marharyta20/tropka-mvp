@@ -23,6 +23,9 @@ struct MapScreenView: View {
     @State private var zoomInTrigger = 0
     @State private var zoomOutTrigger = 0
     @State private var searchDebounce: Task<Void, Never>?
+
+    /// Bumped by tapping the Map tab while already on it — see `TabReselect`.
+    @Environment(\.tabReselect) private var tabReselect
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
@@ -81,6 +84,23 @@ struct MapScreenView: View {
         // through itself. Give it a solid background on this tab only.
         .toolbarBackground(.visible, for: .tabBar)
         .trackScreen("Map")
+        // Tapping the Map tab again clears what you were looking *for* — the open
+        // card, the search, the category filter — and deliberately leaves where
+        // you were looking alone.
+        //
+        // Popping a stack is cheap: you know how you got there and getting back
+        // is one tap. A camera is not. Somebody who panned across the river and
+        // zoomed into one street spent effort finding that view, nothing records
+        // it, and there is no back button to undo a jump. The locate button is
+        // already there for anyone who does want to come back to themselves, so
+        // moving the camera here would only take something away.
+        .onChange(of: tabReselect) { _, _ in
+            selectedPlace = nil
+            queuedPlace = nil
+            searchText = ""
+            vm.searchQuery = ""
+            vm.selectedCategories = Set(PlaceCategory.allCases)
+        }
         .onAppear { vm.loadPlaces() }
     }
 

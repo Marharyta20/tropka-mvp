@@ -13,13 +13,24 @@ struct AddToRoutePicker: View {
     let placePhotoURL: URL?
 
     @Environment(\.dismiss) private var dismiss
-    @StateObject private var draftStore = RouteDraftStore.shared
+    @StateObject private var draft = DraftRouteStore.shared
 
     @State private var routes: [TourRoute] = []
+    /// Which of them already contain this place. Read up front so a route that
+    /// has it says so on the row, instead of only admitting it after a tap.
+    @State private var routesWithPlace: Set<String> = []
     @State private var isLoading = true
     @State private var busyRouteID: String?
+    @State private var isAddingToDraft = false
+    @State private var isStartingDraft = false
     @State private var message: String?
     @State private var errorMessage: String?
+    /// Which route the toast's button opens. Carried with the message rather
+    /// than assumed to be the draft: this sheet can also append to an existing
+    /// route, and "Open in editor" has to mean the one just changed.
+    private struct EditorTarget: Identifiable, Hashable { let id: String }
+    @State private var editorTarget: EditorTarget?
+    @State private var toastTarget: EditorTarget?
 
     var body: some View {
         NavigationStack {
@@ -30,6 +41,11 @@ struct AddToRoutePicker: View {
             .overlay(alignment: .bottom) { toast }
             .navigationTitle("Add to route")
             .navigationBarTitleDisplayMode(.inline)
+            .navigationDestination(item: $editorTarget) { target in
+                RouteEditorView(mode: .edit(routeID: target.id)) {
+                    draft.reload()
+                }
+            }
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done") { dismiss() }.bold()
@@ -53,65 +69,170 @@ struct AddToRoutePicker: View {
 
     // MARK: - Sections
 
+    /// The draft is a route like any other now, so it says what it is called and
+    /// how big it has got. It used to say "New route" every time, which is why
+    /// nobody realised the second place was going into the same place as the
+    /// first.
     private var draftSection: some View {
         Section {
-            Button {
-                toggleDraft()
-            } label: {
-                HStack {
-                    Image(systemName: isInDraft ? "checkmark.circle.fill" : "plus.circle.fill")
-                        .foregroundColor(isInDraft ? .green : .blue)
+            if let draftID = draft.routeID {
+                row(title: draft.title,
+                    subtitle: draftSubtitle,
+                    icon: isInDraft ? "checkmark.circle.fill" : "plus.circle.fill",
+                    tint: isInDraft ? .green : .blue,
+                    isBusy: isAddingToDraft,
+                    isDisabled: isInDraft || isBusy,
+                    // Stays live even when adding is not possible — and adding is
+                    // impossible exactly when the place is already in the draft,
+                    // which is when somebody most wants to go and arrange it.
+                    editing: draftID,
+                    action: { Task { await addToDraft() } })
+            }
+
+            // Two collections at once — a food walk and a museum walk — without
+            // one swallowing the other.
+            row(title: draft.routeID == nil ? "Start a draft with this place" : "New draft",
+                subtitle: newDraftSubtitle,
+                icon: "plus.circle.fill",
+                tint: .blue,
+                isBusy: isStartingDraft,
+                isDisabled: isBusy || wouldDuplicateDraft,
+                editing: nil,
+                action: { Task { await startNewDraft() } })
+        } header: {
+            Text(draft.routeID == nil ? "Start something new" : "Your draft")
+        } footer: {
+            Text("A draft lives in your profile. Open it whenever you want to put the places in order.")
+        }
+    }
+
+    private var isBusy: Bool { isAddingToDraft || isStartingDraft || busyRouteID != nil }
+
+    /// The open draft holds this one place and nothing else, so a new draft
+    /// would be a copy of it. Two identical untitled drafts are not two
+    /// collections, they are a mess — and pressing this twice in a row made
+    /// exactly that.
+    private var wouldDuplicateDraft: Bool {
+        isInDraft && draft.count == 1
+    }
+
+    /// Says out loud that the place ends up in both. A place can belong to
+    /// several routes and often should, but finding that out afterwards, from a
+    /// list, is how it reads as a bug.
+    private var newDraftSubtitle: String {
+        if draft.routeID == nil { return "Kept in your profile until you are ready" }
+        if wouldDuplicateDraft { return "Your draft is already just this place" }
+        if isInDraft { return "Keeps it in \(draft.title) as well" }
+        return "Leaves \(draft.title) untouched"
+    }
+
+    /// One draft row. Two tap targets, so both carry `.borderless`: a plain
+    /// button inside a list row hands its tap to the whole row, and two of them
+    /// would fire together.
+    private func row(title: String,
+                     subtitle: String,
+                     icon: String,
+                     tint: Color,
+                     isBusy: Bool,
+                     isDisabled: Bool,
+                     editing routeID: String?,
+                     action: @escaping () -> Void) -> some View {
+        HStack(spacing: 12) {
+            if let routeID {
+                editorButton(routeID: routeID)
+            } else {
+                // Keeps the titles lined up with the rows that have one.
+                Color.clear.frame(width: 22, height: 1)
+            }
+
+            Button(action: action) {
+                HStack(spacing: 12) {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("New route")
-                            .foregroundColor(.primary)
-                        Text(draftSubtitle)
+                        Text(title).foregroundColor(.primary)
+                        Text(subtitle)
                             .font(.caption)
                             .foregroundColor(.secondary)
                     }
+
+                    Spacer(minLength: 8)
+
+                    if isBusy {
+                        ProgressView()
+                    } else {
+                        Image(systemName: icon).foregroundColor(tint)
+                    }
                 }
+                .contentShape(Rectangle())
             }
-        } header: {
-            Text("Start something new")
-        } footer: {
-            Text("Collected places wait here until you open the editor from your profile.")
+            .buttonStyle(.borderless)
+            .disabled(isDisabled)
         }
+    }
+
+    /// Straight into the editor for one particular route.
+    private func editorButton(routeID: String) -> some View {
+        Button {
+            editorTarget = EditorTarget(id: routeID)
+        } label: {
+            Image(systemName: "square.and.pencil")
+                .foregroundColor(.blue)
+                .frame(width: 22)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.borderless)
+        .accessibilityLabel("Open in editor")
     }
 
     @ViewBuilder
     private var existingSection: some View {
         Section("Your routes") {
-            if routes.isEmpty && !isLoading {
-                Text("You haven't created any routes yet")
+            if otherRoutes.isEmpty && !isLoading {
+                Text(draft.routeID == nil
+                     ? "You haven't created any routes yet"
+                     : "Nothing else yet — only the draft above.")
                     .foregroundColor(.secondary)
             }
 
-            ForEach(routes) { route in
-                Button {
-                    Task { await append(to: route) }
-                } label: {
-                    HStack(spacing: 12) {
-                        thumbnail(for: route)
+            ForEach(otherRoutes) { route in
+                HStack(spacing: 12) {
+                    // Same place as on the draft above, so the way into a
+                    // route's editor is in one spot on this screen rather than
+                    // two. The cover moves along to make room.
+                    editorButton(routeID: route.id)
 
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(route.title)
-                                .foregroundColor(.primary)
-                                .lineLimit(1)
-                            Text("\(route.stopsCount) stops · \(route.duration.formattedDuration)")
-                                .font(.caption)
-                                .foregroundColor(.secondary)
+                    Button {
+                        Task { await append(to: route) }
+                    } label: {
+                        HStack(spacing: 12) {
+                            thumbnail(for: route)
+
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(route.title)
+                                    .foregroundColor(.primary)
+                                    .lineLimit(1)
+                                Text("\(route.stopsCount) stops · \(route.duration.formattedDuration)")
+                                    .font(.caption)
+                                    .foregroundColor(.secondary)
+                            }
+
+                            Spacer(minLength: 8)
+
+                            if busyRouteID == route.id {
+                                ProgressView()
+                            } else {
+                                // Same green tick the draft row uses, for the
+                                // same reason: whether this place is already in
+                                // there is the one thing you came to find out.
+                                let has = routesWithPlace.contains(route.id)
+                                Image(systemName: has ? "checkmark.circle.fill" : "plus.circle")
+                                    .foregroundColor(has ? .green : .blue)
+                            }
                         }
-
-                        Spacer(minLength: 8)
-
-                        if busyRouteID == route.id {
-                            ProgressView()
-                        } else {
-                            Image(systemName: "plus.circle")
-                                .foregroundColor(.blue)
-                        }
+                        .contentShape(Rectangle())
                     }
+                    .buttonStyle(.borderless)
+                    .disabled(isBusy || routesWithPlace.contains(route.id))
                 }
-                .disabled(busyRouteID != nil)
             }
         }
     }
@@ -122,15 +243,27 @@ struct AddToRoutePicker: View {
     @ViewBuilder
     private var toast: some View {
         if let message {
-            Text(message)
-                .font(.subheadline)
-                .foregroundColor(.primary)
-                .padding(.horizontal, 16)
-                .padding(.vertical, 10)
-                .background(.regularMaterial, in: Capsule())
-                .shadow(color: .black.opacity(0.12), radius: 10, y: 4)
-                .padding(.bottom, 24)
-                .transition(.opacity.combined(with: .move(edge: .bottom)))
+            HStack(spacing: 12) {
+                Text(message)
+                    .font(.subheadline)
+                    .foregroundColor(.primary)
+
+                // The way through to the thing that was just changed. Offered
+                // rather than forced: somebody collecting five places in a row
+                // should not have to dismiss a dialog five times, so this waits
+                // in the corner instead of stopping them.
+                if let target = toastTarget {
+                    Button("Open in editor") { editorTarget = target }
+                        .font(.subheadline.bold())
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 10)
+            .background(.regularMaterial, in: Capsule())
+            .shadow(color: .black.opacity(0.12), radius: 10, y: 4)
+            .padding(.horizontal, 16)
+            .padding(.bottom, 24)
+            .transition(.opacity.combined(with: .move(edge: .bottom)))
         }
     }
 
@@ -150,30 +283,68 @@ struct AddToRoutePicker: View {
 
     // MARK: - State
 
-    private var isInDraft: Bool { draftStore.contains(placeID: placeID) }
+    /// Everything except the draft shown above it. It was appearing in both
+    /// sections — the same route offered twice, in two different wordings.
+    private var otherRoutes: [TourRoute] {
+        routes.filter { $0.id != draft.routeID }
+    }
+
+    private var isInDraft: Bool { draft.contains(placeID: placeID) }
 
     private var draftSubtitle: String {
         if isInDraft {
-            return "Already in the draft · \(draftStore.count) places"
+            return "Already here · \(draft.count) \(draft.count == 1 ? "place" : "places")"
         }
-        return draftStore.isEmpty ? "Start a draft with this place"
-                                  : "Draft has \(draftStore.count) places"
+        if draft.isEmpty {
+            return "Begin one with this place"
+        }
+        return "\(draft.count) \(draft.count == 1 ? "place" : "places") so far"
     }
 
     // MARK: - Actions
 
-    private func toggleDraft() {
-        if isInDraft {
-            draftStore.remove(placeID: placeID)
-            show("Removed from the draft")
-        } else {
-            draftStore.add(placeID: placeID, name: placeName, photoURL: placePhotoURL)
+    /// Writes to the database, so unlike the old in-memory pile it can fail —
+    /// and when it does the person is told, rather than being shown a
+    /// confirmation for something that did not happen.
+    private func startNewDraft() async {
+        isStartingDraft = true
+        defer { isStartingDraft = false }
+
+        do {
+            try await draft.startNewDraft(placeID: placeID, photoURL: placePhotoURL)
             Analytics.track(.placeAddedToDraft, [
                 "place_id": placeID,
                 "place_name": placeName,
-                "draft_size": draftStore.count
+                "draft_size": draft.count,
+                "new_draft": true
             ])
-            show("Added to the draft")
+            show("Started \(draft.title)", opening: draft.routeID)
+            await loadRoutes()
+        } catch {
+            errorMessage = ErrorText.friendly(error.localizedDescription)
+        }
+    }
+
+    private func addToDraft() async {
+        guard !isInDraft else { return }
+        isAddingToDraft = true
+        defer { isAddingToDraft = false }
+
+        do {
+            let added = try await draft.add(placeID: placeID, photoURL: placePhotoURL)
+            guard added else {
+                show("Already in \(draft.title)")
+                return
+            }
+            Analytics.track(.placeAddedToDraft, [
+                "place_id": placeID,
+                "place_name": placeName,
+                "draft_size": draft.count
+            ])
+            show("Added to \(draft.title) · \(draft.count) \(draft.count == 1 ? "place" : "places")",
+                 opening: draft.routeID)
+        } catch {
+            errorMessage = ErrorText.friendly(error.localizedDescription)
         }
     }
 
@@ -181,10 +352,29 @@ struct AddToRoutePicker: View {
         defer { isLoading = false }
         guard let uid = supabase.auth.currentUser?.id.uuidString else { return }
         do {
-            routes = try await SupabaseService.shared.fetchRoutes(authoredBy: uid)
+            let mine = try await SupabaseService.shared.fetchRoutes(authoredBy: uid)
+            routes = mine
+            routesWithPlace = try await routeIDsHolding(placeID: placeID, among: mine.map(\.id))
         } catch {
             errorMessage = error.localizedDescription
         }
+    }
+
+    /// One query for the whole list rather than one per route.
+    private func routeIDsHolding(placeID: Int, among ids: [String]) async throws -> Set<String> {
+        guard !ids.isEmpty else { return [] }
+        struct StopRow: Decodable {
+            let routeId: String
+            enum CodingKeys: String, CodingKey { case routeId = "route_id" }
+        }
+        let rows: [StopRow] = try await supabase
+            .from("route_stops")
+            .select("route_id")
+            .eq("place_id", value: placeID)
+            .in("route_id", values: ids)
+            .execute()
+            .value
+        return Set(rows.map(\.routeId))
     }
 
     private func append(to route: TourRoute) async {
@@ -202,9 +392,13 @@ struct AddToRoutePicker: View {
                     "place_id": placeID,
                     "source": "map"
                 ])
-                show("Added to \(route.title)")
+                routesWithPlace.insert(route.id)
+                show("Added to \(route.title)", opening: route.id)
                 await loadRoutes()   // refresh the stop count shown in the row
             } else {
+                // The row should already have said so; if we got here the list
+                // was out of date, so bring it in line.
+                routesWithPlace.insert(route.id)
                 show("Already in \(route.title)")
             }
         } catch {
@@ -212,14 +406,19 @@ struct AddToRoutePicker: View {
         }
     }
 
-    private func show(_ text: String) {
+    private func show(_ text: String, opening routeID: String? = nil) {
+        toastTarget = routeID.map(EditorTarget.init)
         withAnimation(.easeOut(duration: 0.2)) { message = text }
         Task {
-            try? await Task.sleep(nanoseconds: 1_800_000_000)
+            // Longer than a plain confirmation needs, because this one carries a
+            // button: 1.8 seconds is enough to read "Added", not enough to
+            // notice an action and reach it.
+            try? await Task.sleep(nanoseconds: 4_000_000_000)
             // Guarded: a second tap during the wait owns the toast now, and the
             // first timer must not take it down early.
             if message == text {
                 withAnimation(.easeIn(duration: 0.2)) { message = nil }
+                toastTarget = nil
             }
         }
     }

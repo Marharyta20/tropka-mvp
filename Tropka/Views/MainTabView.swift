@@ -8,9 +8,30 @@ struct MainTabView: View {
         case explore, map, routes, tips, profile
     }
 
+    /// How many times each tab has been tapped while already selected.
+    @State private var reselect: [Tab: Int] = [:]
+
+    /// `onChange(of: selection)` never hears a tap on the tab you are already
+    /// on — the value does not change. The binding's setter does: TabView calls
+    /// it with the same value, and that repeat is the signal to go back to the
+    /// top of the tab.
+    private var tabSelection: Binding<Tab> {
+        Binding(
+            get: { selection },
+            set: { tapped in
+                if tapped == selection {
+                    reselect[tapped, default: 0] += 1
+                    Analytics.track(.tabReselected, ["tab": String(describing: tapped)])
+                }
+                selection = tapped
+            }
+        )
+    }
+
     var body: some View {
-        TabView(selection: $selection) {
+        TabView(selection: tabSelection) {
             ExploreView()
+                .environment(\.tabReselect, reselect[.explore, default: 0])
                 .tabItem {
                     Image(systemName: "house")
                     Text("Explore")
@@ -18,6 +39,7 @@ struct MainTabView: View {
                 .tag(Tab.explore)
 
             MapScreenView()
+                .environment(\.tabReselect, reselect[.map, default: 0])
                 .tabItem {
                     Image(systemName: "map")
                     Text("Map")
@@ -33,6 +55,7 @@ struct MainTabView: View {
 //                .tag(Tab.routes)
 
             TipsView()
+                .environment(\.tabReselect, reselect[.tips, default: 0])
                 .tabItem {
                     Image(systemName: "lightbulb")
                     Text("Tips")
@@ -40,6 +63,7 @@ struct MainTabView: View {
                 .tag(Tab.tips)
 
             ProfileView()
+                .environment(\.tabReselect, reselect[.profile, default: 0])
                 .tabItem {
                     Image(systemName: "person")
                     Text("Profile")

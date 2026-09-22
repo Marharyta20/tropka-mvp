@@ -10,6 +10,13 @@ struct TipsView: View {
     @State private var selectedTip: Tip?
     @State private var searchText = ""
 
+    /// Bumped by tapping the Tips tab while already on it — see `TabReselect`.
+    /// Nothing is ever pushed here (a tip opens as a sheet, which covers the tab
+    /// bar), so going "back to the top" means just that: scroll up, drop the
+    /// search.
+    @Environment(\.tabReselect) private var tabReselect
+    @State private var stackID = UUID()
+
     private var visibleTips: [Tip] {
         guard !searchText.isEmpty else { return vm.tips }
         return vm.tips.filter { $0.title.localizedCaseInsensitiveContains(searchText) }
@@ -39,6 +46,11 @@ struct TipsView: View {
             .refreshable { await vm.reload() }
             .task { if vm.tips.isEmpty { await vm.reload() } }
             .sheet(item: $selectedTip) { TipDetailView(tip: $0) }
+        }
+        .id(stackID)
+        .onChange(of: tabReselect) { _, _ in
+            searchText = ""
+            stackID = UUID()
         }
         .trackScreen("Tips")
     }
