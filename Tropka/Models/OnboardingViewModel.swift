@@ -16,7 +16,8 @@ import Foundation
 ///   keep unique and explain, in exchange for decoration. The column is still
 ///   there for the day profiles become public and `tropka.app/@rita` means
 ///   something.
-/// - **A city.** `city_id` is read by nobody. It will matter with a second
+/// - **A city.** There is no city on the profile any more (`users.city_id`
+///   was dropped). It will matter with a second
 ///   city; asking now only spends the user's time. It used to be filled in
 ///   anyway — every account was created as Warsaw — which is worse than not
 ///   asking.

@@ -47,6 +47,7 @@ final class PlacesService {
         let summary: String?
         let summaryAttribution: String?
         let summaryUrl: String?
+        let editorialSummary: String?
         let tropkaNotes: String?
         let instagramWebsite: String?
         let googleMapsAttributes: String?
@@ -65,6 +66,7 @@ final class PlacesService {
             case summary
             case summaryAttribution = "summary_attribution"
             case summaryUrl = "summary_url"
+            case editorialSummary = "editorial_summary"
             case tropkaNotes       = "tropka_notes"
             case instagramWebsite  = "instagram_website"
             case googleMapsAttributes = "google_maps_attributes"
@@ -78,7 +80,7 @@ final class PlacesService {
     private static let fullColumns = """
         id, name, address, lat, lng, rating_score, rating_reviews, price_range, tags, \
         photo_url, photo_attribution, short_description, summary, summary_attribution, \
-        summary_url, \
+        summary_url, editorial_summary, \
         tropka_notes, instagram_website, \
         source_url, google_maps_attributes, opening_hours, category_id
         """
@@ -87,30 +89,30 @@ final class PlacesService {
 
     /// An empty query returns the first page alphabetically, so the picker is
     /// never a blank screen waiting for input.
-    func search(query: String, limit: Int = 40) async throws -> [PlacePick] {
+    /// Places for the stop picker, most notable first.
+    ///
+    /// Ordered by `prominence`, not by name: alphabetical put "1st Floor Bar"
+    /// and a dozen numbered addresses at the top, and anything good was a long
+    /// scroll away. `category` narrows it to one kind of place.
+    func search(query: String, category: PlaceCategory? = nil, limit: Int = 60) async throws -> [PlacePick] {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
 
-        let rows: [Row]
-        if trimmed.isEmpty {
-            rows = try await supabase
-                .from("places")
-                .select(Self.pickColumns)
-                .eq("is_listed", value: true)
-                .order("name")
-                .limit(limit)
-                .execute()
-                .value
-        } else {
-            rows = try await supabase
-                .from("places")
-                .select(Self.pickColumns)
-                .eq("is_listed", value: true)
-                .ilike("name", pattern: "%\(trimmed)%")
-                .order("name")
-                .limit(limit)
-                .execute()
-                .value
+        var builder = supabase
+            .from("places")
+            .select(Self.pickColumns)
+            .eq("is_listed", value: true)
+        if !trimmed.isEmpty {
+            builder = builder.ilike("name", pattern: "%\(trimmed)%")
         }
+        if let category {
+            builder = builder.eq("category_id", value: category.rawValue)
+        }
+        let rows: [Row] = try await builder
+            .order("prominence", ascending: false)
+            .order("name")
+            .limit(limit)
+            .execute()
+            .value
 
         return rows.map { row in
             PlacePick(
@@ -298,7 +300,9 @@ final class PlacesService {
     // MARK: - Mapping
 
     private static func map(_ row: Row) -> PlaceDetails {
-        PlaceDetails(
+        // Our own description wins over Wikipedia's, and drops its credit line.
+        let editorial = row.editorialSummary?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
+        return PlaceDetails(
             id: row.id,
             name: row.name,
             category: row.categoryId.flatMap(PlaceCategory.init(rawValue:)) ?? .other,
@@ -311,16 +315,56 @@ final class PlacesService {
             tags: row.tags ?? [],
             photoURL: row.photoUrl.flatMap(URL.init),
             photoAttribution: row.photoAttribution?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty,
-            summary: row.summary?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty,
-            summaryAttribution: row.summaryAttribution?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty,
-            summaryURL: row.summaryUrl.flatMap(URL.init),
+            summary: editorial ?? row.summary?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty,
+            summaryAttribution: editorial != nil ? nil
+                : row.summaryAttribution?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty,
+            summaryURL: editorial != nil ? nil : row.summaryUrl.flatMap(URL.init),
             description: cleanQuote(row.shortDescription),
             highlights: PlaceHighlights.from(json: row.googleMapsAttributes),
             notes: row.tropkaNotes?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty,
             link: row.instagramWebsite.flatMap(URL.init),
             sourceURL: row.sourceUrl.flatMap(URL.init),
-            openingHoursRaw: row.openingHours
+            openingHoursRaw: row.openingHours,
+            isEditorialSummary: editorial != nil
         )
+    }
+
+    // MARK: - Editing (place editors only)
+
+    /// Writes our own description. Empty text removes it, and the Wikipedia
+    /// summary shows again. The database refuses anyone who is not in
+    /// `place_editors`, whatever the app shows.
+    func setEditorialSummary(placeID: Int, text: String) async throws {
+        struct Params: Encodable {
+            let placeID: Int
+            let text: String
+            enum CodingKeys: String, CodingKey {
+                case placeID = "p_place_id"
+                case text = "p_text"
+            }
+        }
+        try await supabase
+            .rpc("editor_set_place_summary", params: Params(placeID: placeID, text: text))
+            .execute()
+    }
+
+    /// Uploads a photo to the `places` bucket and makes it the place's photo.
+    @discardableResult
+    func setPhoto(placeID: Int, jpeg: Data) async throws -> URL {
+        let url = try await StorageService.shared.uploadImage(
+            jpeg, to: .places, path: "\(placeID)/\(UUID().uuidString).jpg")
+        struct Params: Encodable {
+            let placeID: Int
+            let photoURL: String
+            enum CodingKeys: String, CodingKey {
+                case placeID = "p_place_id"
+                case photoURL = "p_photo_url"
+            }
+        }
+        try await supabase
+            .rpc("editor_set_place_photo", params: Params(placeID: placeID, photoURL: url.absoluteString))
+            .execute()
+        return url
     }
 
     /// Descriptions were imported as review quotes and arrive wrapped in quotation

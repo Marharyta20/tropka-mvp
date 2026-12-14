@@ -93,6 +93,8 @@ struct MapboxMapView: UIViewRepresentable {
         private var legs: PolylineAnnotationManager?
         private var cancelables = Set<AnyCancelable>()
         private var places: [Place] = []
+        /// Pin and group images already added to the current style.
+        private var registeredImages = Set<String>()
 
         private var lastRecenterTrigger = 0
         private var lastFocusTrigger = 0
@@ -172,6 +174,11 @@ struct MapboxMapView: UIViewRepresentable {
             // No local capture of the map: everything below reaches it through
             // the coordinator's own weak reference, which is the same object.
             mapView.mapboxMap.onStyleLoaded.observeNext { [weak self] _ in
+                // A style reload also throws away every image we added, so they
+                // are registered again and the pins redrawn even if nothing
+                // about them changed.
+                self?.registeredImages.removeAll()
+                self?.renderedSignature = ""
                 // A style reload throws the import config away, so the preset
                 // has to be re-applied rather than assumed to be there.
                 self?.lighting.invalidate()
@@ -659,8 +666,9 @@ struct MapboxMapView: UIViewRepresentable {
                          labelled: Bool,
                          at coordinate: CLLocationCoordinate2D? = nil) -> PointAnnotation {
             var annotation = PointAnnotation(coordinate: coordinate ?? place.coordinates)
-            annotation.image = .init(image: Self.pinImage(for: place.category),
-                                     name: "pin-\(place.category.rawValue)")
+            annotation.iconImage = styleImage("pin-\(place.category.rawValue)") {
+                Self.pinImage(for: place.category)
+            }
             annotation.iconSize = 0.9
             if labelled {
                 annotation.textField = place.name
@@ -675,9 +683,11 @@ struct MapboxMapView: UIViewRepresentable {
 
         private func marker(for group: Group) -> PointAnnotation {
             var annotation = PointAnnotation(coordinate: group.coordinate)
-            annotation.image = .init(image: Self.groupImage(count: group.members.count,
-                                                            categories: group.members.map(\.category)),
-                                     name: "group-\(group.members.count)-\(group.members.first?.category.rawValue ?? 0)")
+            let id = "group-\(group.members.count)-\(group.members.first?.category.rawValue ?? 0)"
+            annotation.iconImage = styleImage(id) {
+                Self.groupImage(count: group.members.count,
+                                categories: group.members.map(\.category))
+            }
             annotation.tapHandler = { [weak self] _ in
                 self?.tapHandledByAnnotation = true
                 self?.open(group)
@@ -687,6 +697,28 @@ struct MapboxMapView: UIViewRepresentable {
         }
 
         // MARK: Images
+
+        /// Adds an image to the style once and returns its id.
+        ///
+        /// Pins used to hand their bitmap to the annotation manager
+        /// (`annotation.image`), which also *removes* images no annotation uses
+        /// any more. On every zoom the set of groups changes — "group-7-3"
+        /// becomes "group-9-3" — and the manager dropped the old image a frame
+        /// before the layer stopped asking for it: 585 "Required image
+        /// 'group-…' is missing" warnings in one session, and pins blinking out
+        /// mid-zoom. Images added here stay for the life of the style; there are
+        /// only a few dozen distinct ones.
+        private func styleImage(_ id: String, make: () -> UIImage) -> String {
+            if !registeredImages.contains(id), let map = mapView?.mapboxMap {
+                do {
+                    try map.addImage(make(), id: id)
+                    registeredImages.insert(id)
+                } catch {
+                    print("Map: could not add image \(id):", error)
+                }
+            }
+            return id
+        }
 
         /// A group looks like a group: bigger than a pin, ringed in white, wearing the
         /// count. Nothing about it should read as a single place.

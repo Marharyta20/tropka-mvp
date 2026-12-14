@@ -29,6 +29,9 @@ final class UserPreferences: ObservableObject {
     /// after the app opens; a returning user never sees a flicker of setup while
     /// the answer is still being fetched.
     @Published private(set) var needsOnboarding = false
+    /// Can write place descriptions and photos. Only decides whether the Edit
+    /// button shows — the database checks `place_editors` on every write.
+    @Published private(set) var isPlaceEditor = false
 
     private init() {
         Task { await refresh() }
@@ -41,6 +44,7 @@ final class UserPreferences: ObservableObject {
                     interests = []
                     avatarValue = nil
                     needsOnboarding = false
+                    isPlaceEditor = false
                 }
             }
         }
@@ -62,6 +66,16 @@ final class UserPreferences: ObservableObject {
         return uid.caseInsensitiveCompare(userID) == .orderedSame
     }
 
+    /// Marks the account as active now (`users.last_seen_at`), so we can tell
+    /// who still uses the app. The database writes at most once per 15 minutes
+    /// and only ever the caller's own row. Fire-and-forget: nothing waits on it.
+    func touchLastSeen() {
+        guard supabase.auth.currentUser != nil else { return }
+        Task.detached {
+            _ = try? await supabase.rpc("touch_last_seen").execute()
+        }
+    }
+
     /// Called the moment the avatar changes, so every card showing it updates
     /// without refetching anything.
     func setAvatar(_ stored: String?) {
@@ -73,6 +87,7 @@ final class UserPreferences: ObservableObject {
             interests = []
             avatarValue = nil
             needsOnboarding = false
+            isPlaceEditor = false
             return
         }
 
@@ -105,6 +120,22 @@ final class UserPreferences: ObservableObject {
             // of guessing "not done" is an account that cannot get past a form.
             print("UserPreferences: refresh failed:", error)
         }
+
+        // Row level security lets each account read only its own row here.
+        struct EditorRow: Decodable {
+            let userId: String
+            enum CodingKeys: String, CodingKey { case userId = "user_id" }
+        }
+        let editorRows: [EditorRow] = (try? await supabase
+            .from("place_editors")
+            .select("user_id")
+            .eq("user_id", value: uid)
+            .execute()
+            .value) ?? []
+        isPlaceEditor = !editorRows.isEmpty
+        // Covers launch and every sign-in; returning to the foreground is
+        // handled in TropkaApp.
+        touchLastSeen()
     }
 
     /// Called the moment a sign-up succeeds, so setup appears without waiting for

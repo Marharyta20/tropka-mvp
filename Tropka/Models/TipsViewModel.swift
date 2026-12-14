@@ -1,4 +1,5 @@
 import Foundation
+import Supabase
 
 // MARK: - TipsViewModel
 
@@ -20,7 +21,7 @@ final class TipsViewModel: ObservableObject {
     private let nextPageSize = 10
 
     private static let columns = """
-        id, title, banner_url, \
+        id, title, banner_url, is_published, \
         tip_pages(id, order_index, header, body, footer, image_url, \
         tip_page_links(position, places(id, name, address, photo_url, category_id)))
         """
@@ -31,6 +32,7 @@ final class TipsViewModel: ObservableObject {
         let id: String
         let title: String
         let bannerUrl: String?
+        let isPublished: Bool?
         let tipPages: [PageRow]?
 
         struct PageRow: Decodable {
@@ -74,14 +76,17 @@ final class TipsViewModel: ObservableObject {
         enum CodingKeys: String, CodingKey {
             case id, title
             case bannerUrl = "banner_url"
+            case isPublished = "is_published"
             case tipPages = "tip_pages"
         }
     }
 
     // MARK: - Load first page
 
-    func reload() async {
-        guard !isLoading else { return }
+    /// `force` reloads even while a load is running — after an editor saves,
+    /// the list must show the new version, not whatever was already in flight.
+    func reload(force: Bool = false) async {
+        guard force || !isLoading else { return }
         isLoading = true
         defer {
             isLoading = false
@@ -89,10 +94,7 @@ final class TipsViewModel: ObservableObject {
         }
 
         do {
-            let rows: [TipRow] = try await supabase
-                .from("tips")
-                .select(Self.columns)
-                .eq("is_published", value: true)
+            let rows: [TipRow] = try await baseQuery()
                 .order("title")
                 .limit(firstPageSize)
                 .execute()
@@ -114,10 +116,7 @@ final class TipsViewModel: ObservableObject {
         defer { isLoadingMore = false }
 
         do {
-            let rows: [TipRow] = try await supabase
-                .from("tips")
-                .select(Self.columns)
-                .eq("is_published", value: true)
+            let rows: [TipRow] = try await baseQuery()
                 .order("title")
                 .range(from: tips.count, to: tips.count + nextPageSize - 1)
                 .execute()
@@ -130,10 +129,20 @@ final class TipsViewModel: ObservableObject {
         }
     }
 
+    /// Editors also get drafts, so they can open and finish them. Everyone else
+    /// gets published tips only (the database enforces the same).
+    private func baseQuery() -> PostgrestFilterBuilder {
+        let query = supabase.from("tips").select(Self.columns)
+        return UserPreferences.shared.isPlaceEditor
+            ? query
+            : query.eq("is_published", value: true)
+    }
+
     // MARK: - Mapping
 
     private static func makeTip(_ row: TipRow) -> Tip {
         var tip = Tip(id: row.id, title: row.title, bannerURL: row.bannerUrl ?? "")
+        tip.isPublished = row.isPublished ?? true
         tip.pages = (row.tipPages ?? [])
             .sorted { $0.orderIndex < $1.orderIndex }
             .map { page in

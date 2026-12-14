@@ -105,6 +105,11 @@ says what is blocked, why it was left for later, and what to do about it.
 - **Copy:** the credit under the player ("Text: … · Wikipedia (CC BY-SA)") is a
   licence condition; do not drop it when restyling.
 
+## Open: Mapbox storage (2026-12-14)
+
+- `tile_store … SQLITE_CANTOPEN` flooded one session, then was gone on the next with the cache working (`map_data.db` ~24 MB, `tile_store/metadata.db` present). Cause unknown. `Tropka/Debug/MapboxStorageDiagnostics.swift` (DEBUG only, called from `TropkaApp.init`) prints the cache state at launch — delete it once a few more runs are clean.
+- Navigation SDK downloads `mapbox/driving-traffic` routing tiles (~37 MB on the test iPhone) although Tropka only walks. Worth limiting before release.
+
 ## Done
 
 - **Route of the day = most opened in 24 h (2026-12-14).** `route_opens` table (user, route, time; public routes only, author excluded, purged after 30 days by cron `purge-route-opens`), `record_route_open()` + `route_of_the_day()`; falls back to daily rotation. **Privacy policy must mention** that route opens are stored per account for 30 days. Migrations `20261214_route_opens.sql`, `20261214_route_of_the_day_ranking.sql` applied.

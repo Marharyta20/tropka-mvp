@@ -9,6 +9,8 @@ struct TipsView: View {
     @StateObject private var vm = TipsViewModel()
     @State private var selectedTip: Tip?
     @State private var searchText = ""
+    @State private var showNewTip = false
+    @ObservedObject private var prefs = UserPreferences.shared
 
     /// Bumped by tapping the Tips tab while already on it — see `TabReselect`.
     /// Nothing is ever pushed here (a tip opens as a sheet, which covers the tab
@@ -44,13 +46,30 @@ struct TipsView: View {
             // Same header as Explore: the title in the toolbar row, the search
             // field directly under it. A large title sat lower, in another font.
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { TabTitle("Tips") }
+            .toolbar {
+                TabTitle("Tips")
+                if prefs.isPlaceEditor {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button { showNewTip = true } label: { Image(systemName: "plus") }
+                            .accessibilityLabel("New tip")
+                    }
+                }
+            }
+            .sheet(isPresented: $showNewTip) {
+                TipEditorView { Task { await vm.reload(force: true) } }
+            }
             .searchable(text: $searchText,
                         placement: .navigationBarDrawer(displayMode: .always),
                         prompt: "Search tips")
             .refreshable { await vm.reload() }
             .task { if vm.tips.isEmpty { await vm.reload() } }
-            .sheet(item: $selectedTip) { TipDetailView(tip: $0) }
+            // Editor status arrives a moment after launch; drafts appear then.
+            .onChange(of: prefs.isPlaceEditor) { _, _ in
+                Task { await vm.reload(force: true) }
+            }
+            .sheet(item: $selectedTip) { tip in
+                TipDetailView(tip: tip) { Task { await vm.reload(force: true) } }
+            }
         }
         .id(stackID)
         .onChange(of: tabReselect) { _, _ in
@@ -119,11 +138,17 @@ private struct TipCard: View {
             .clipped()
             .clipShape(RoundedRectangle(cornerRadius: 16))
 
-            Text(tip.title)
-                .font(.headline)
-                .foregroundColor(.primary)
-                .lineLimit(2)
-                .fixedSize(horizontal: false, vertical: true)
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text(tip.title)
+                    .font(.headline)
+                    .foregroundColor(.primary)
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
+                if !tip.isPublished {
+                    // Only editors ever get drafts, so only they see this.
+                    RouteStatusBadge(status: .draft)
+                }
+            }
 
             Text(subtitle)
                 .font(.caption)

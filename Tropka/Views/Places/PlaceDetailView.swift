@@ -23,6 +23,8 @@ struct PlaceDetailView: View {
     /// place itself: the Listen bar is an extra, and must neither delay the
     /// screen nor take it down when the lookup fails.
     @State private var hasNarration = false
+    @State private var showEditor = false
+    @ObservedObject private var prefs = UserPreferences.shared
 
     private var shown: PlaceDetails? { place ?? preloaded }
 
@@ -47,10 +49,14 @@ struct PlaceDetailView: View {
                             .padding(.horizontal, 20)
                     }
                     if !shown.tags.isEmpty { tagRow(shown) }
+                    // Personal first, then public: the note is for the person
+                    // holding the phone, the reviews are for deciding.
+                    PlaceNoteSection(placeID: shown.id)
                     if let notes = shown.notes { tropkaNote(notes) }
                     if let description = shown.description { quote(description) }
                     if !shown.week.isEmpty { hours(shown) }
                     if let coordinate = shown.coordinate { miniMap(coordinate, name: shown.name) }
+                    PlaceReviewsSection(placeID: shown.id)
                     relatedSection
                 }
                 .padding(.bottom, 32)
@@ -70,6 +76,30 @@ struct PlaceDetailView: View {
                 AddToRoutePicker(placeID: shown.id,
                                  placeName: shown.name,
                                  placePhotoURL: shown.photoURL)
+            }
+        }
+        .toolbar {
+            if prefs.isPlaceEditor, shown != nil {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button { showEditor = true } label: {
+                        Image(systemName: "square.and.pencil")
+                    }
+                    .accessibilityLabel("Edit place")
+                }
+            }
+        }
+        .sheet(isPresented: $showEditor) {
+            if let shown {
+                PlaceEditorSheet(place: shown) {
+                    Task {
+                        await load()
+                        // A new description can create the audio guide for a
+                        // place that had none.
+                        hasNarration = await NarrationService.shared
+                            .placesWithNarration(among: [placeID])
+                            .contains(placeID)
+                    }
+                }
             }
         }
         .trackScreen("PlaceDetails", ["place_id": placeID])
@@ -211,7 +241,11 @@ struct PlaceDetailView: View {
             // CC BY-SA is not a formality: the licence is conditional on naming
             // the source and making it reachable. The link carries the second
             // half so the URL itself never has to be printed.
-            if let attribution = place.summaryAttribution {
+            if place.isEditorialSummary {
+                Text("By Tropka")
+                    .font(.caption2)
+                    .foregroundColor(.secondary)
+            } else if let attribution = place.summaryAttribution {
                 if let url = place.summaryURL {
                     Link(destination: url) {
                         HStack(spacing: 3) {

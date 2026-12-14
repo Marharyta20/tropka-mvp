@@ -44,6 +44,9 @@ struct PlaceDetails: Identifiable, Equatable {
     /// the reviews behind it can actually be read.
     let sourceURL: URL?
     let openingHoursRaw: String?
+    /// True when `summary` is our own text, written by a place editor in the
+    /// app, rather than Wikipedia's. Ours needs no licence credit.
+    var isEditorialSummary: Bool = false
 
     var coordinate: CLLocationCoordinate2D? {
         guard let lat, let lng else { return nil }
@@ -62,7 +65,14 @@ struct PlaceDetails: Identifiable, Equatable {
         OpeningHoursParser.week(jsonString: openingHoursRaw)
     }
 
-    static func == (lhs: PlaceDetails, rhs: PlaceDetails) -> Bool { lhs.id == rhs.id }
+    /// Same place *and* same content. With the id alone, a place reloaded after
+    /// an editor changed its photo or text compared equal to the old copy, and
+    /// SwiftUI kept drawing the old one.
+    static func == (lhs: PlaceDetails, rhs: PlaceDetails) -> Bool {
+        lhs.id == rhs.id
+            && lhs.photoURL == rhs.photoURL
+            && lhs.summary == rhs.summary
+    }
 }
 
 // MARK: - Sorting

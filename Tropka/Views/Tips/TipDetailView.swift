@@ -5,6 +5,8 @@ import SwiftUI
 /// it talks about — and a way to turn the whole thing into a route in one tap.
 struct TipDetailView: View {
     let tip: Tip
+    /// Called after an editor saved or deleted this tip.
+    var onChanged: (() -> Void)? = nil
 
     @Environment(\.dismiss) private var dismiss
     @StateObject private var draft = DraftRouteStore.shared
@@ -12,6 +14,8 @@ struct TipDetailView: View {
     @State private var page = 0
     @State private var showEditor = false
     @State private var askAboutDraft = false
+    @State private var showTipEditor = false
+    @ObservedObject private var prefs = UserPreferences.shared
 
     /// Every place the tip mentions, in reading order, without repeats.
     private var allPlaces: [PlacePick] {
@@ -39,10 +43,26 @@ struct TipDetailView: View {
                 ToolbarItem(placement: .principal) {
                     Text(tip.title).font(.subheadline.bold())
                 }
+                if prefs.isPlaceEditor {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Button { showTipEditor = true } label: {
+                            Image(systemName: "square.and.pencil")
+                        }
+                        .accessibilityLabel("Edit tip")
+                    }
+                }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button { dismiss() } label: {
                         Image(systemName: "xmark").font(.subheadline.bold())
                     }
+                }
+            }
+            .sheet(isPresented: $showTipEditor) {
+                TipEditorView(tip: tip) {
+                    onChanged?()
+                    // What is on screen is the old version; close and let the
+                    // list reopen the new one.
+                    dismiss()
                 }
             }
             .navigationDestination(isPresented: $showEditor) {
