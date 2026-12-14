@@ -49,6 +49,42 @@ final class SupabaseService {
             .value
     }
 
+    // MARK: - Opens
+
+    /// Counts an opening of a route, for "route of the day".
+    ///
+    /// Not PostHog: reading PostHog from the app would need a personal API key,
+    /// and that cannot ship inside it. The database keeps its own count —
+    /// public routes only, never the author's own, once per person per hour —
+    /// and throws rows away after 30 days.
+    ///
+    /// Detached and silent, like the place counter: a route opens whether or not
+    /// a statistic moves.
+    func recordRouteOpen(id: String) {
+        Task.detached {
+            struct Params: Encodable {
+                let routeID: String
+                enum CodingKeys: String, CodingKey { case routeID = "p_route_id" }
+            }
+            _ = try? await supabase
+                .rpc("record_route_open", params: Params(routeID: id))
+                .execute()
+        }
+    }
+
+    /// The public route with a cover opened by the most people in the last
+    /// 24 hours (then by the most opens), or nil when nobody opened one.
+    ///
+    /// Throws rather than returning nil on failure: a failed request used to
+    /// look exactly like "nothing opened today", and the card fell back to the
+    /// daily rotation every time a refresh went wrong.
+    func routeOfTheDayID() async throws -> String? {
+        try await supabase
+            .rpc("route_of_the_day")
+            .execute()
+            .value
+    }
+
     // MARK: - Stops (route_stops JOIN places)
 
     func fetchStops(for routeID: String) async throws -> [Stop] {

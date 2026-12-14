@@ -19,7 +19,8 @@ class ProfileViewModel: ObservableObject {
     /// True until the profile row has been read once — lets the UI show a
     /// placeholder instead of a fake name.
     @Published var isLoadingProfile = true
-    @Published var city        = ""
+    /// Country name in the phone's language, or empty when not answered.
+    @Published var country     = ""
     @Published var registrationDate: Date?
     /// Raw contents of users.photo_url — see Avatar for how it is interpreted.
     @Published var avatarValue: String?
@@ -39,6 +40,7 @@ class ProfileViewModel: ObservableObject {
 
     private let reviewSvc = ReviewService()
     private var cancellable: AnyCancellable?
+    private var onboardingCancellable: AnyCancellable?
 
     init() {
         Task { await fetchAll() }
@@ -47,6 +49,17 @@ class ProfileViewModel: ObservableObject {
         cancellable = SavedRoutesStore.shared.$savedIDs
             .sink { [weak self] _ in
                 Task { await self?.fetchSavedRoutes() }
+            }
+
+        // The profile tab is built when the app opens — for a new account that
+        // is behind the setup cover, before the name and avatar exist. Without
+        // a second read it kept showing the blank avatar it found then.
+        onboardingCancellable = UserPreferences.shared.$needsOnboarding
+            .removeDuplicates()
+            .dropFirst()
+            .filter { !$0 }
+            .sink { [weak self] _ in
+                Task { await self?.fetchUserProfile() }
             }
     }
 
@@ -77,22 +90,20 @@ class ProfileViewModel: ObservableObject {
             let fullName: String?
             let photoUrl: String?
             let registrationDate: Date?
-            let cities: CityRow?
-
-            struct CityRow: Decodable { let name: String }
+            let homeCountry: String?
 
             enum CodingKeys: String, CodingKey {
                 case fullName = "full_name"
                 case photoUrl = "photo_url"
                 case registrationDate = "registration_date"
-                case cities
+                case homeCountry = "home_country"
             }
         }
 
         do {
             let row: UserRow = try await supabase
                 .from("users")
-                .select("full_name, photo_url, registration_date, cities(name)")
+                .select("full_name, photo_url, registration_date, home_country")
                 .eq("id", value: uid)
                 .single()
                 .execute()
@@ -100,7 +111,7 @@ class ProfileViewModel: ObservableObject {
             displayName      = row.fullName ?? "Unknown User"
             avatarValue      = row.photoUrl
             UserPreferences.shared.setAvatar(row.photoUrl)
-            city             = row.cities?.name ?? ""
+            country          = Country.name(for: row.homeCountry) ?? ""
             registrationDate = row.registrationDate
         } catch {
             errorMessage = error.localizedDescription

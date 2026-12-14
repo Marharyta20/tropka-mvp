@@ -4,6 +4,12 @@ import CoreLocation
 import MapboxDirections
 import MapboxNavigationCore
 
+extension Notification.Name {
+    /// Posted with the route id as `object` after a review is saved, so lists
+    /// holding a copy of that route can refresh its rating.
+    static let routeRatingChanged = Notification.Name("routeRatingChanged")
+}
+
 @MainActor
 final class TourDetailsViewModel: ObservableObject {
     @Published var stops: [Stop] = []
@@ -35,6 +41,9 @@ final class TourDetailsViewModel: ObservableObject {
         isLoading = true
         errorMsg = nil
 
+        // Every way into a route — Explore, the featured card, Profile, a
+        // push — ends up here, so this is where an opening is counted.
+        SupabaseService.shared.recordRouteOpen(id: routeID)
         await reloadRoute(routeID: routeID)
         await loadReviews(routeID: routeID)
 
@@ -128,7 +137,15 @@ final class TourDetailsViewModel: ObservableObject {
     func saveReview(_ review: UserReview) async {
         do {
             self.myReview = try await reviewSvc.upsert(review: review)
-            await loadReviews(routeID: review.routeID)
+            // The rating and count on the route are kept by a database trigger
+            // (`reviews_sync_route_rating`), so the route itself has to be read
+            // again — reloading only the list left "5.0 (1)" on screen after a
+            // one-star review.
+            async let list: Void = loadReviews(routeID: review.routeID)
+            async let header: Void = reloadRoute(routeID: review.routeID)
+            _ = await (list, header)
+            // Explore holds its own copy of every route card.
+            NotificationCenter.default.post(name: .routeRatingChanged, object: review.routeID)
         } catch {
             errorMsg = error.localizedDescription
         }

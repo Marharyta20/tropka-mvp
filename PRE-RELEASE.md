@@ -107,6 +107,8 @@ says what is blocked, why it was left for later, and what to do about it.
 
 ## Done
 
+- **Route of the day = most opened in 24 h (2026-12-14).** `route_opens` table (user, route, time; public routes only, author excluded, purged after 30 days by cron `purge-route-opens`), `record_route_open()` + `route_of_the_day()`; falls back to daily rotation. **Privacy policy must mention** that route opens are stored per account for 30 days. Migrations `20261214_route_opens.sql`, `20261214_route_of_the_day_ranking.sql` applied.
+- **No more automatic Warsaw; optional "Where are you based?" (2026-12-14).** `users.home_country` (ISO code), asked in onboarding step 2, editable in Settings; signup trigger no longer sets `city_id = 1`, existing 16 rows cleared. Avatar picked in onboarding now reaches the profile (Skip saved nothing; profile never refetched). Migration `20261214_users_home_country.sql` applied.
 - **Google content removed from `places`** (2026-12-14,
   `20261214_remove_google_content.sql`, run by hand in the SQL Editor — it is not
   in Supabase's migration history). Ratings, review counts, review quotes,

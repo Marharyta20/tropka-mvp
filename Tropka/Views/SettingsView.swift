@@ -28,6 +28,7 @@ struct SettingsView: View {
 
     @State private var notice: Notice?
     @State private var showPasswordSheet = false
+    @State private var showCountryPicker = false
     @ObservedObject private var push = PushService.shared
 
     var body: some View {
@@ -103,13 +104,34 @@ struct SettingsView: View {
                     .multilineTextAlignment(.trailing)
                     .textInputAutocapitalization(.words)
             }
+            Button { showCountryPicker = true } label: {
+                LabeledContent("Based in") {
+                    Text(vm.homeCountry.flatMap { code in
+                        Country.name(for: code).map { "\(Country.flag(code)) \($0)" }
+                    } ?? "Not set")
+                }
+            }
+            .foregroundColor(.primary)
+            .disabled(!vm.isLoaded)
+            // On the row rather than the Form: the Form already carries a sheet
+            // and an alert, and two presentations on one view fight.
+            .sheet(isPresented: $showCountryPicker) {
+                CountryPickerSheet(selection: $vm.homeCountry)
+            }
             Button("Save changes") {
                 Task {
                     // Nothing is reported, and nothing is copied into the profile
                     // header, until the database has taken it.
                     guard await vm.save() else { return }
-                    Analytics.track(.settingsSaved)
+                    var props: [String: Any] = ["home_country": vm.homeCountry ?? "none"]
+                    if let code = vm.homeCountry {
+                        props["$set"] = ["home_country": code]
+                    } else {
+                        props["$unset"] = ["home_country"]
+                    }
+                    Analytics.track(.settingsSaved, props)
                     profileVM.displayName = vm.displayName
+                    profileVM.country = Country.name(for: vm.homeCountry) ?? ""
                     notice = .saved
                 }
             }
@@ -117,7 +139,7 @@ struct SettingsView: View {
         } header: {
             Text("Profile")
         } footer: {
-            Text("Your name is shown on routes and reviews you publish.")
+            Text("Your name is shown on routes and reviews you publish. Your country is only used to see where people use Tropka.")
         }
     }
 

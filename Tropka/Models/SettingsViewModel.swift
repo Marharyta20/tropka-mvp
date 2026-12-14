@@ -4,6 +4,8 @@ import SwiftUI
 @MainActor
 class SettingsViewModel: ObservableObject {
     @Published var displayName = ""
+    /// ISO 3166-1 alpha-2, or nil for "not answered".
+    @Published var homeCountry: String?
     @Published var error: String?
 
     /// What the database held when the screen opened. Kept so the Save button
@@ -11,9 +13,11 @@ class SettingsViewModel: ObservableObject {
     /// screen loaded, and saving an unchanged profile reported "Changes saved"
     /// for a write that changed nothing.
     private var loadedName = ""
+    private var loadedCountry: String?
 
     var hasChanges: Bool {
         displayName.trimmingCharacters(in: .whitespacesAndNewlines) != loadedName
+            || homeCountry != loadedCountry
     }
     @Published var isBusy = false
     /// Nothing may be saved before the current values have been read: saving a
@@ -43,21 +47,25 @@ class SettingsViewModel: ObservableObject {
 
         struct UserRow: Decodable {
             let fullName: String?
+            let homeCountry: String?
             enum CodingKeys: String, CodingKey {
                 case fullName = "full_name"
+                case homeCountry = "home_country"
             }
         }
 
         do {
             let row: UserRow = try await supabase
                 .from("users")
-                .select("full_name")
+                .select("full_name, home_country")
                 .eq("id", value: uid)
                 .single()
                 .execute()
                 .value
             displayName = row.fullName ?? ""
             loadedName = displayName
+            homeCountry = row.homeCountry
+            loadedCountry = homeCountry
             isLoaded = true
         } catch {
             self.error = error.localizedDescription
@@ -83,21 +91,32 @@ class SettingsViewModel: ObservableObject {
 
         struct UserUpdate: Encodable {
             let fullName: String
+            let homeCountry: String?
             enum CodingKeys: String, CodingKey {
                 case fullName = "full_name"
+                case homeCountry = "home_country"
+            }
+            // Written out by hand so a nil country is sent as null: "Prefer not
+            // to say" has to clear the column, and the synthesized encoder
+            // would leave the key out and keep the old answer.
+            func encode(to encoder: Encoder) throws {
+                var c = encoder.container(keyedBy: CodingKeys.self)
+                try c.encode(fullName, forKey: .fullName)
+                try c.encode(homeCountry, forKey: .homeCountry)
             }
         }
 
         do {
             try await supabase
                 .from("users")
-                .update(UserUpdate(fullName: name))
+                .update(UserUpdate(fullName: name, homeCountry: homeCountry))
                 .eq("id", value: uid)
                 .execute()
             // Write back the trimmed value, so the field shows what was stored
             // and the button goes quiet again.
             displayName = name
             loadedName = name
+            loadedCountry = homeCountry
             return true
         } catch {
             self.error = error.localizedDescription
@@ -184,9 +203,10 @@ class SettingsViewModel: ObservableObject {
 /// The App Store requires a reachable privacy policy for any app with accounts,
 /// and reviewers look for it inside the app as well as in App Store Connect.
 ///
-/// TODO before submission: replace with the real published URLs.
+/// TODO before submission: publish the privacy policy and terms on our own
+/// domain, tropka.net, and point these two links there. tropka.app is not ours.
 enum Legal {
     static let privacyPolicy = URL(string: "https://tropka.app/privacy")!
     static let terms = URL(string: "https://tropka.app/terms")!
-    static let support = URL(string: "mailto:hello@tropka.app")!
+    static let support = URL(string: "mailto:info@tropka.net")!
 }

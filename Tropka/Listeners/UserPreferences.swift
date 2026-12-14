@@ -25,7 +25,6 @@ final class UserPreferences: ObservableObject {
     /// nobody notices; for yourself it reads as a bug, because you just changed
     /// it. `AvatarView` prefers this value whenever it is drawing you.
     @Published private(set) var avatarValue: String?
-    @Published private(set) var cityID: Int = 1
     /// Starts false on purpose. A brand-new account flips it to true a moment
     /// after the app opens; a returning user never sees a flicker of setup while
     /// the answer is still being fetched.
@@ -79,12 +78,10 @@ final class UserPreferences: ObservableObject {
 
         struct Row: Decodable {
             let interests: [Int]?
-            let cityId: Int?
             let photoUrl: String?
             let onboardedAt: Date?
             enum CodingKeys: String, CodingKey {
                 case interests
-                case cityId = "city_id"
                 case photoUrl = "photo_url"
                 case onboardedAt = "onboarded_at"
             }
@@ -93,14 +90,13 @@ final class UserPreferences: ObservableObject {
         do {
             let row: Row = try await supabase
                 .from("users")
-                .select("interests, city_id, photo_url, onboarded_at")
+                .select("interests, photo_url, onboarded_at")
                 .eq("id", value: uid)
                 .single()
                 .execute()
                 .value
 
             interests = (row.interests ?? []).compactMap(PlaceCategory.init(rawValue:))
-            cityID = row.cityId ?? 1
             avatarValue = row.photoUrl
             needsOnboarding = row.onboardedAt == nil
         } catch {

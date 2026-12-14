@@ -17,6 +17,7 @@ struct PlacePickerView: View {
     @State private var isLoading = false
     @State private var errorMessage: String?
     @State private var searchTask: Task<Void, Never>?
+    @FocusState private var isSearchFocused: Bool
 
     var body: some View {
         NavigationStack {
@@ -33,20 +34,37 @@ struct PlacePickerView: View {
                                            description: Text("Try a different name."))
                 } else {
                     List(results) { place in
-                        Button { onToggle(place) } label: {
+                        Button {
+                            onToggle(place)
+                            // The keyboard covered half the list and the Done
+                            // button's purpose with it. Picking a place is the
+                            // end of that search, so it goes away.
+                            isSearchFocused = false
+                        } label: {
                             PlaceRow(place: place, isAdded: alreadyAdded.contains(place.id))
                         }
                         .buttonStyle(.plain)
                     }
                     .listStyle(.plain)
+                    .scrollDismissesKeyboard(.immediately)
                 }
             }
             .navigationTitle("Add stops")
             .navigationBarTitleDisplayMode(.inline)
-            .searchable(text: $query, prompt: "Search places")
+            // At the top, under the title. Left to its default, iOS 26 puts the
+            // field at the bottom of a sheet, right on top of the keyboard, and
+            // the only way out looked like the keyboard's own key.
+            .searchable(text: $query,
+                        placement: .navigationBarDrawer(displayMode: .always),
+                        prompt: "Search places")
+            .searchFocused($isSearchFocused)
+            .onSubmit(of: .search) { isSearchFocused = false }
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") { dismiss() }.bold()
+                    Button(alreadyAdded.isEmpty ? "Done" : "Done (\(alreadyAdded.count))") {
+                        dismiss()
+                    }
+                    .bold()
                 }
             }
             .onChange(of: query) { _, newValue in

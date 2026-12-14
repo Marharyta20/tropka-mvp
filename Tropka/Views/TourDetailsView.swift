@@ -53,16 +53,18 @@ struct TourDetailsView: View {
 
     var body: some View {
         ScrollView(showsIndicators: false) {
-            VStack(alignment: .leading, spacing: 20) {
-                hero
-                header
-                metaRow
-                if shown.description != nil { aboutRow }
-                if !shown.tags.isEmpty { tagRow }
-                stopsSection
-                reviewsSection
+            ScrollViewReader { proxy in
+                VStack(alignment: .leading, spacing: 20) {
+                    hero
+                    header
+                    metaRow(proxy)
+                    if shown.description != nil { aboutRow }
+                    if !shown.tags.isEmpty { tagRow }
+                    stopsSection
+                    reviewsSection.id(Self.reviewsAnchor)
+                }
+                .padding(.bottom, 24)
             }
-            .padding(.bottom, 24)
         }
         .ignoresSafeArea(edges: .top)
         .onScrollGeometryChange(for: CGFloat.self) { geometry in
@@ -129,28 +131,11 @@ struct TourDetailsView: View {
                 .opacity(barOpacity)
                 .frame(maxWidth: .infinity)
 
-            if !isAuthor {
-                circleButton(vm.isSaved ? "bookmark.fill" : "bookmark") {
-                    Task {
-                        if vm.isSaved {
-                            Analytics.track(.routeUnsaved, [
-                                "route_id": route.id,
-                                "route_title": route.title,
-                                "source": "route_details"
-                            ])
-                            await vm.unsaveRoute(routeID: route.id)
-                        } else {
-                            Analytics.track(.routeSaved, [
-                                "route_id": route.id,
-                                "route_title": route.title,
-                                "source": "route_details"
-                            ])
-                            await vm.saveRoute(routeID: route.id)
-                        }
-                    }
-                }
-            } else {
+            if isAuthor {
                 authorMenu
+            } else {
+                // Same width as the back button, so the title stays centred.
+                Color.clear.frame(width: 34, height: 34)
             }
         }
         .padding(.horizontal, 16)
@@ -230,9 +215,13 @@ struct TourDetailsView: View {
 
     private var header: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text(shown.title)
-                .font(.title.bold())
-                .fixedSize(horizontal: false, vertical: true)
+            HStack(alignment: .firstTextBaseline, spacing: 12) {
+                Text(shown.title)
+                    .font(.title.bold())
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+                if !isAuthor { walkedToggle }
+            }
 
             HStack(spacing: 8) {
                 if let author = shown.authorName {
@@ -241,9 +230,11 @@ struct TourDetailsView: View {
                         .font(.subheadline)
                         .foregroundColor(.secondary)
                 }
-                // Only the author can see a non-public route at all,
-                // so the badge never leaks anything.
-                if shown.status != .public {
+                // Shown to the author for every status, Public included: with
+                // a badge only on drafts and private routes, "no badge" had to
+                // be decoded as "public". Readers never see it — to them every
+                // route they can open is public, so it would say nothing.
+                if isAuthor {
                     RouteStatusBadge(status: shown.status)
                 }
             }
@@ -253,14 +244,31 @@ struct TourDetailsView: View {
 
     /// One line, one colour. The old three-column pill row with a yellow star, a
     /// blue clock and a red pin was louder than the title above it.
-    private var metaRow: some View {
+    private static let reviewsAnchor = "reviews"
+
+    /// The rating is a shortcut to the reviews it summarises.
+    private func metaRow(_ proxy: ScrollViewProxy) -> some View {
         HStack(spacing: 6) {
             if shown.rating > 0 {
-                Image(systemName: "star.fill").font(.caption2).foregroundColor(.yellow)
-                Text(String(format: "%.1f", shown.rating))
-                if shown.reviewCount > 0 {
-                    Text("(\(shown.reviewCount))").foregroundColor(.secondary)
+                Button {
+                    Analytics.track(.reviewsJumped, ["route_id": route.id])
+                    withAnimation(.easeInOut(duration: 0.35)) {
+                        proxy.scrollTo(Self.reviewsAnchor, anchor: .top)
+                    }
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "star.fill").font(.caption2).foregroundColor(.yellow)
+                        Text(String(format: "%.1f", shown.rating)).foregroundColor(.primary)
+                        if shown.reviewCount > 0 {
+                            Text("(\(shown.reviewCount))")
+                                .underline()
+                                .foregroundColor(.secondary)
+                        }
+                    }
+                    .contentShape(Rectangle())
                 }
+                .buttonStyle(.plain)
+                .accessibilityHint("Shows the reviews")
                 Text("·").foregroundColor(.secondary)
             }
             Text("\(shown.stopsCount) stops")
@@ -270,15 +278,10 @@ struct TourDetailsView: View {
                 Text("·")
                 Text(walkingDistance)
             }
-            // The user's own state, not a tally. `routes.completed_count` counts
-            // how many people finished the route, but next to a rating and a
-            // duration a bare number reads as "walked once" rather than "walked by
-            // one person". It keeps accumulating in the database and can be shown
-            // as social proof when there are enough users for it to mean anything.
-            if vm.isWalked {
-                Text("·")
-                Text("Walked").foregroundColor(.green)
-            }
+            // "Walked" used to be repeated here; it now lives next to the title.
+            // `routes.completed_count` (how many people finished the route) is
+            // still not shown: next to a rating a bare number reads as "walked
+            // once". It can become social proof when there are enough users.
             Spacer(minLength: 0)
         }
         .font(.subheadline)
@@ -419,7 +422,10 @@ struct TourDetailsView: View {
                 ])
                 showMap = true
             } label: {
-                Label("Start walking", systemImage: "figure.walk")
+                // "Start walking" read as a commitment, and people looking for the
+                // route on a map did not find it behind that word. The map is
+                // what opens; walking starts from there.
+                Label("See on the map", systemImage: "map")
                     .font(.subheadline.bold())
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 14)
@@ -428,7 +434,7 @@ struct TourDetailsView: View {
             }
             .buttonStyle(.plain)
 
-            if !isAuthor { walkedButton }
+            if !isAuthor { saveButton }
         }
         .padding(.horizontal, 20)
         .padding(.top, 8)
@@ -436,10 +442,44 @@ struct TourDetailsView: View {
         .background(.ultraThinMaterial)
     }
 
+    /// Save sits next to "See on the map": they are the two things a reader does
+    /// with a route. It used to be a bookmark in the top corner while the slot
+    /// next to the main button held a bare tick for "walked" — and a tick next to
+    /// the main button was read as "save", which marked routes as walked.
+    private var saveButton: some View {
+        Button {
+            Task {
+                let props: [String: Any] = [
+                    "route_id": route.id,
+                    "route_title": route.title,
+                    "source": "route_details"
+                ]
+                if vm.isSaved {
+                    Analytics.track(.routeUnsaved, props)
+                    await vm.unsaveRoute(routeID: route.id)
+                } else {
+                    Analytics.track(.routeSaved, props)
+                    await vm.saveRoute(routeID: route.id)
+                }
+            }
+        } label: {
+            Image(systemName: vm.isSaved ? "bookmark.fill" : "bookmark")
+                .font(.title3)
+                .frame(width: 54, height: 50)
+                .background(Color(.systemGray6), in: RoundedRectangle(cornerRadius: 14))
+                .foregroundColor(vm.isSaved ? .blue : .primary)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(vm.isSaved ? "Saved. Tap to remove" : "Save route")
+    }
+
+    /// Next to the title, in words: "Already walked?" until tapped, then
+    /// "Walked". Tapping "Walked" undoes it.
+    ///
     /// A route is not finished when the map opens, it is finished when the walker
     /// says so — and that is the one moment they have something to write a review
     /// about, which is why the sheet follows.
-    private var walkedButton: some View {
+    private var walkedToggle: some View {
         Button {
             Task {
                 let wasWalked = vm.isWalked
@@ -454,15 +494,20 @@ struct TourDetailsView: View {
                 }
             }
         } label: {
-            Image(systemName: vm.isWalked ? "checkmark.circle.fill" : "checkmark.circle")
-                .font(.title3)
-                .frame(width: 54, height: 50)
-                .background(vm.isWalked ? Color.green.opacity(0.15) : Color(.systemGray6),
-                            in: RoundedRectangle(cornerRadius: 14))
-                .foregroundColor(vm.isWalked ? .green : .primary)
+            HStack(spacing: 5) {
+                Image(systemName: vm.isWalked ? "checkmark.circle.fill" : "circle")
+                Text(vm.isWalked ? "Walked" : "Already walked?")
+                    .lineLimit(1)
+                    .fixedSize()
+            }
+            .font(.footnote.weight(.semibold))
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .background(Capsule().fill(vm.isWalked ? Color.green.opacity(0.14) : Color(.systemGray6)))
+            .foregroundColor(vm.isWalked ? .green : .secondary)
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(vm.isWalked ? "Walked" : "Mark as walked")
+        .accessibilityLabel(vm.isWalked ? "Walked. Tap to undo" : "Mark as walked")
     }
 }
 

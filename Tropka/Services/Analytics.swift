@@ -135,6 +135,7 @@ extension Analytics {
         // Worth its own event: a skip rate that climbs says the setup
         // step is asking for something people do not want to give.
         case onboardingSkipped  = "onboarding_skipped"
+        case reviewsJumped      = "reviews_jumped"
         case pushPermissionAnswered = "push_permission_answered"
         case pushOpened         = "push_opened"
         case routeMapOpened     = "route_map_opened"

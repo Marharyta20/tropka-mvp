@@ -132,10 +132,12 @@ struct ProfileView: View {
                     .lineLimit(1)
                     .minimumScaleFactor(0.8)
 
-                Text(subtitle)
-                    .font(.subheadline)
-                    .foregroundColor(.secondary)
-                    .lineLimit(1)
+                if !vm.country.isEmpty {
+                    Text("Based in \(vm.country)")
+                        .font(.subheadline)
+                        .foregroundColor(.secondary)
+                        .lineLimit(1)
+                }
 
                 if let joined = vm.registrationDate {
                     Text("Joined \(joined.formatted(.dateTime.month(.wide).year()))")
@@ -147,8 +149,6 @@ struct ProfileView: View {
             Spacer(minLength: 0)
         }
     }
-
-    private var subtitle: String { vm.city }
 
     private var actionRow: some View {
         HStack(spacing: 12) {
@@ -531,7 +531,7 @@ private struct RouteRow: View {
                 HStack(spacing: 6) {
                     if isWalked { WalkedBadge() }
 
-                    if showsStatus, route.status != .public {
+                    if showsStatus {
                         RouteStatusBadge(status: route.status)
                     } else if let caption {
                         Text(caption)

@@ -41,8 +41,13 @@ struct TipsView: View {
                     list
                 }
             }
-            .navigationTitle("Tips")
-            .searchable(text: $searchText, placement: .navigationBarDrawer(displayMode: .always))
+            // Same header as Explore: the title in the toolbar row, the search
+            // field directly under it. A large title sat lower, in another font.
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { TabTitle("Tips") }
+            .searchable(text: $searchText,
+                        placement: .navigationBarDrawer(displayMode: .always),
+                        prompt: "Search tips")
             .refreshable { await vm.reload() }
             .task { if vm.tips.isEmpty { await vm.reload() } }
             .sheet(item: $selectedTip) { TipDetailView(tip: $0) }

@@ -1,12 +1,16 @@
 import SwiftUI
 
-/// Two screens between signing up and the app.
+/// Three short screens between signing up and the app: who you are, where you
+/// are based, what you are into.
 ///
 /// It exists because a fresh profile used to be a blank avatar and nothing else.
-/// Both steps can be skipped; nothing here is worth blocking somebody over.
+/// Every step can be skipped; nothing here is worth blocking somebody over.
 struct OnboardingView: View {
     @StateObject private var vm = OnboardingViewModel()
     @State private var step = 0
+    @State private var showCountryPicker = false
+
+    private let lastStep = 2
 
     /// Called once the profile has been written, or skipped.
     var onFinish: () -> Void
@@ -20,7 +24,8 @@ struct OnboardingView: View {
 
                 TabView(selection: $step) {
                     identityStep.tag(0)
-                    tasteStep.tag(1)
+                    basedStep.tag(1)
+                    tasteStep.tag(2)
                 }
                 .tabViewStyle(.page(indexDisplayMode: .never))
 
@@ -40,10 +45,10 @@ struct OnboardingView: View {
 
     private var header: some View {
         HStack {
-            // Two dots rather than a percentage: the honest signal here is
-            // "this is short", not "you are 50% done".
+            // Dots rather than a percentage: the honest signal here is
+            // "this is short", not "you are 33% done".
             HStack(spacing: 6) {
-                ForEach(0..<2, id: \.self) { index in
+                ForEach(0...lastStep, id: \.self) { index in
                     Capsule()
                         .fill(index == step ? Color.tropkaBlue : Color.primary.opacity(0.15))
                         .frame(width: index == step ? 22 : 8, height: 8)
@@ -70,8 +75,8 @@ struct OnboardingView: View {
     private var footer: some View {
         VStack(spacing: 10) {
             Button {
-                if step == 0 {
-                    withAnimation { step = 1 }
+                if step < lastStep {
+                    withAnimation { step += 1 }
                 } else {
                     Task {
                         guard await vm.finish() else { return }
@@ -82,14 +87,14 @@ struct OnboardingView: View {
                 if vm.isSaving {
                     ProgressView().tint(.white)
                 } else {
-                    Text(step == 0 ? "Continue" : "Start exploring")
+                    Text(step < lastStep ? "Continue" : "Start exploring")
                 }
             }
             .buttonStyle(TropkaButtonStyle(isEnabled: vm.canFinish && !vm.isSaving))
             .disabled(!vm.canFinish || vm.isSaving)
 
-            if step == 1 {
-                Button("Back") { withAnimation { step = 0 } }
+            if step > 0 {
+                Button("Back") { withAnimation { step -= 1 } }
                     .font(.subheadline)
                     .foregroundColor(.secondary)
             }
@@ -141,6 +146,74 @@ struct OnboardingView: View {
     }
 
     // MARK: - Step 2
+
+    /// Optional, and nothing is preselected: the phone's region is offered as
+    /// one tap, and Continue with nothing picked simply leaves it unanswered.
+    private var basedStep: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 24) {
+                title("Where are you based?",
+                      subtitle: "Just the country. It helps us decide which cities to add next. You can skip it and change it later in Settings.")
+
+                VStack(spacing: 10) {
+                    if let suggested = Country.suggested {
+                        countryOption(suggested)
+                    }
+                    if let code = vm.country, code != Country.suggested?.code,
+                       let name = Country.name(for: code) {
+                        countryOption(.init(code: code, name: name))
+                    }
+
+                    Button { showCountryPicker = true } label: {
+                        HStack {
+                            Image(systemName: "magnifyingglass")
+                            Text(Country.suggested == nil ? "Choose a country" : "Somewhere else")
+                            Spacer()
+                            Image(systemName: "chevron.right").font(.caption)
+                        }
+                        .font(.subheadline)
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 14)
+                        .background(RoundedRectangle(cornerRadius: 14).fill(Color(.systemBackground)))
+                        .foregroundColor(.primary)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal, 24)
+            .padding(.vertical, 24)
+        }
+        .sheet(isPresented: $showCountryPicker) {
+            CountryPickerSheet(selection: $vm.country)
+        }
+    }
+
+    /// Tapping the selected country again clears it.
+    private func countryOption(_ entry: Country.Entry) -> some View {
+        let selected = vm.country == entry.code
+        return Button {
+            vm.country = selected ? nil : entry.code
+        } label: {
+            HStack(spacing: 12) {
+                Text(entry.flag).font(.title3)
+                Text(entry.name).font(.body.weight(.medium))
+                Spacer()
+                Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+                    .foregroundColor(selected ? Color.tropkaBlue : Color.secondary)
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 14)
+            .background(RoundedRectangle(cornerRadius: 14).fill(Color(.systemBackground)))
+            .overlay(
+                RoundedRectangle(cornerRadius: 14)
+                    .strokeBorder(selected ? Color.tropkaBlue : .clear, lineWidth: 2)
+            )
+            .foregroundColor(.primary)
+        }
+        .buttonStyle(.plain)
+    }
+
+    // MARK: - Step 3
 
     private var tasteStep: some View {
         ScrollView {

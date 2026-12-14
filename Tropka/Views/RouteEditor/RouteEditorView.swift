@@ -44,6 +44,7 @@ struct RouteEditorView: View {
     @State private var status: RouteStatus = .draft
     @State private var tags: [String] = []
     @State private var newTag = ""
+    @State private var knownTags: [String] = RouteTags.suggested
     @State private var stops: [DraftStop] = []
 
     @State private var thumbnailImage: UIImage?
@@ -51,6 +52,7 @@ struct RouteEditorView: View {
     @State private var photoItem: PhotosPickerItem?
     @State private var showCamera = false
     @State private var showLibrary = false
+    @State private var askDraftOrPublish = false
 
     @State private var showPicker = false
     @State private var editingStop: DraftStop?
@@ -82,9 +84,36 @@ struct RouteEditorView: View {
                 if isSaving {
                     ProgressView()
                 } else {
-                    Button("Save") { Task { await save() } }
-                        .bold()
-                        .disabled(!canSave)
+                    Button("Save") {
+                        if status == .draft {
+                            askDraftOrPublish = true
+                        } else {
+                            Task { await save() }
+                        }
+                    }
+                    .bold()
+                    .disabled(!canSave)
+                    // Draft is the default, so a finished route used to be saved
+                    // as a draft without anyone deciding that — and then nobody
+                    // could find it. Saving a draft now asks.
+                    .confirmationDialog("Save as a draft?",
+                                        isPresented: $askDraftOrPublish,
+                                        titleVisibility: .visible) {
+                        Button("Publish") {
+                            status = .public
+                            Task { await save() }
+                        }
+                        Button("Save as private") {
+                            status = .private
+                            Task { await save() }
+                        }
+                        Button("Keep as draft") {
+                            Task { await save() }
+                        }
+                        Button("Cancel", role: .cancel) { }
+                    } message: {
+                        Text("Only you can see a draft. Publish it to show it in Explore, or keep it private when it's finished but just for you.")
+                    }
                 }
             }
             ToolbarItem(placement: .topBarLeading) {
@@ -95,6 +124,20 @@ struct RouteEditorView: View {
             if isLoading {
                 ProgressView().controlSize(.large)
             }
+        }
+        // On the Form, not on the Cover section: a Form row is a list cell that
+        // SwiftUI rebuilds freely, and a presentation hung on it can be torn
+        // down mid-flight.
+        .photosPicker(isPresented: $showLibrary, selection: $photoItem, matching: .images)
+        .fullScreenCover(isPresented: $showCamera) {
+            CameraPicker { data in
+                Task { await upload(data) }
+            }
+            .ignoresSafeArea()
+        }
+        .onChange(of: photoItem) { _, item in
+            guard let item else { return }
+            Task { await upload(item) }
         }
         .sheet(isPresented: $showPicker) {
             PlacePickerView(alreadyAdded: Set(stops.map(\.placeID))) { place in
@@ -116,6 +159,7 @@ struct RouteEditorView: View {
             Text(errorMessage ?? "")
         }
         .task { await load() }
+        .task { knownTags = await RouteTags.loadKnown() }
         .trackScreen("RouteEditor", ["mode": mode.isEdit ? "edit" : "create"])
     }
 
@@ -137,9 +181,27 @@ struct RouteEditorView: View {
                 TextField("Add tag", text: $newTag)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
-                    .onSubmit(addTag)
-                Button("Add", action: addTag)
+                    .onSubmit { addTag(newTag) }
+                Button("Add") { addTag(newTag) }
                     .disabled(newTag.trimmingCharacters(in: .whitespaces).isEmpty)
+            }
+
+            if !tagSuggestions.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(tagSuggestions, id: \.self) { tag in
+                            Button { addTag(tag) } label: {
+                                Label(tag, systemImage: "plus")
+                                    .font(.caption)
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 6)
+                                    .overlay(Capsule().strokeBorder(Color(.systemGray4), lineWidth: 1))
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.vertical, 2)
+                }
             }
 
             if !tags.isEmpty {
@@ -211,12 +273,12 @@ struct RouteEditorView: View {
                     if Camera.isAvailable {
                         Menu(thumbnailURL == nil ? "Choose image" : "Replace image") {
                             Button {
-                                showCamera = true
+                                presentAfterMenu { showCamera = true }
                             } label: {
                                 Label("Take a photo", systemImage: "camera")
                             }
                             Button {
-                                showLibrary = true
+                                presentAfterMenu { showLibrary = true }
                             } label: {
                                 Label("Choose from library", systemImage: "photo.on.rectangle")
                             }
@@ -234,16 +296,19 @@ struct RouteEditorView: View {
                 Spacer()
             }
         }
-        .photosPicker(isPresented: $showLibrary, selection: $photoItem, matching: .images)
-        .fullScreenCover(isPresented: $showCamera) {
-            CameraPicker { data in
-                Task { await upload(data) }
-            }
-            .ignoresSafeArea()
-        }
-        .onChange(of: photoItem) { _, item in
-            guard let item else { return }
-            Task { await upload(item) }
+    }
+
+    /// Opens the library or camera once the menu has finished closing.
+    ///
+    /// Asked for from inside a `Menu` action, the picker was presented while the
+    /// menu was still animating away, and UIKit dropped it: the first tap on
+    /// "Choose from library" closed everything, the second worked. (The console
+    /// says as much: "updateVisibleMenuWithBlock … while no context menu is
+    /// visible".) Waiting for the dismissal fixes that.
+    private func presentAfterMenu(_ show: @escaping () -> Void) {
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(350))
+            show()
         }
     }
 
@@ -287,8 +352,21 @@ struct RouteEditorView: View {
 
     // MARK: - Actions
 
-    private func addTag() {
-        let t = newTag.trimmingCharacters(in: .whitespacesAndNewlines)
+    /// Suggestions not yet on the route. With nothing typed, all of them; while
+    /// typing, the ones that start with it first, then the ones containing it.
+    private var tagSuggestions: [String] {
+        let available = knownTags.filter { known in
+            !tags.contains { $0.caseInsensitiveCompare(known) == .orderedSame }
+        }
+        let q = RouteTags.normalized(newTag)
+        guard !q.isEmpty else { return available }
+        let starts = available.filter { $0.hasPrefix(q) }
+        let contains = available.filter { !$0.hasPrefix(q) && $0.contains(q) }
+        return Array((starts + contains).prefix(12))
+    }
+
+    private func addTag(_ value: String) {
+        let t = RouteTags.normalized(value)
         guard !t.isEmpty,
               !tags.contains(where: { $0.caseInsensitiveCompare(t) == .orderedSame })
         else { return }
@@ -342,6 +420,8 @@ struct RouteEditorView: View {
         // same downscale as a capture — a 12-megapixel cover helps nobody and
         // costs the author their data allowance.
         await upload(UIImage(data: data)?.jpegForUpload() ?? data)
+        // Cleared so picking the same photo again still counts as a change.
+        photoItem = nil
     }
 
     private func upload(_ data: Data) async {

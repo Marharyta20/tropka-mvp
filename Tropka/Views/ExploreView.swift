@@ -16,6 +16,8 @@ struct ExploreView: View {
     @StateObject private var placesVM = PlacesFeedViewModel()
 
     @State private var searchText = ""
+    /// The most opened route of the last 24 hours, from the database.
+    @State private var mostOpenedRouteID: String?
     @State private var selectedTag: String?
     @State private var searchDebounce: Task<Void, Never>?
     @State private var placeSearchDebounce: Task<Void, Never>?
@@ -70,16 +72,36 @@ struct ExploreView: View {
         return result
     }
 
-    /// Rotates daily rather than always showing the highest rated one, so the
-    /// page has a reason to look different tomorrow. Only routes with a cover
-    /// qualify — the hero is mostly photograph.
+    /// The route the most people opened in the last 24 hours. When nobody
+    /// opened one — early days, or a quiet night — it falls back to rotating
+    /// daily, so the page still has a reason to look different tomorrow. Only
+    /// routes with a cover qualify either way: the hero is mostly photograph.
     private var featuredRoute: TourRoute? {
+        if let mostOpened { return mostOpened }
         let candidates = vm.routes
             .filter { $0.thumbnailURL != nil }
             .sorted { $0.id < $1.id }
         guard !candidates.isEmpty else { return nil }
         let day = Calendar.current.ordinality(of: .day, in: .era, for: Date()) ?? 0
         return candidates[day % candidates.count]
+    }
+
+    /// In its own task, not the caller's. SwiftUI cancels the pull-to-refresh
+    /// task as soon as the list redraws, the cancelled request came back as an
+    /// error, and the card jumped to the daily rotation on every pull. A failure
+    /// now keeps whatever was shown.
+    private func loadMostOpened() async {
+        let result = await Task { try await SupabaseService.shared.routeOfTheDayID() }.result
+        if case let .success(id) = result {
+            mostOpenedRouteID = id
+        }
+    }
+
+    private var mostOpened: TourRoute? {
+        guard let id = mostOpenedRouteID else { return nil }
+        return vm.routes.first {
+            $0.id.caseInsensitiveCompare(id) == .orderedSame && $0.thumbnailURL != nil
+        }
     }
 
     /// The place near you, rotated daily.
@@ -122,7 +144,7 @@ struct ExploreView: View {
             // have taken.
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                brandMark
+                TabTitle("Tropka")
 
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
@@ -167,6 +189,7 @@ struct ExploreView: View {
         }
         .task {
             if vm.routes.isEmpty { vm.loadRoutes() }
+            await loadMostOpened()
             if categoryCounts.isEmpty {
                 categoryCounts = (try? await PlacesService.shared.categoryCounts()) ?? []
             }
@@ -179,45 +202,6 @@ struct ExploreView: View {
         .onChange(of: location.coordinate?.latitude) { _, _ in
             Task { await loadNearby() }
         }
-    }
-
-    // MARK: - Brand mark
-
-    /// The name, rather than a navigation title.
-    ///
-    /// A large title would be the system font in the system colour and would
-    /// collapse away on the first scroll — and the slot was empty anyway since
-    /// the segmented control left it.
-    ///
-    /// Set in the rounded bold the sign-in screen uses for the mark, and in the
-    /// same plain text colour it uses there. Not coral: coral is the error colour
-    /// in this app. Not blue either, because blue in iOS means "you can tap this"
-    /// and the name is not a button.
-    ///
-    /// Two branches for one reason: iOS 26 draws every toolbar item on a glass
-    /// capsule, which around a word rather than a control reads as a button
-    /// nobody can press. `sharedBackgroundVisibility` turns it off and does not
-    /// exist before 26, where there is no capsule to turn off.
-    @ToolbarContentBuilder
-    private var brandMark: some ToolbarContent {
-        if #available(iOS 26.0, *) {
-            ToolbarItem(placement: .topBarLeading) { brandMarkLabel }
-                .sharedBackgroundVisibility(.hidden)
-        } else {
-            ToolbarItem(placement: .topBarLeading) { brandMarkLabel }
-        }
-    }
-
-    private var brandMarkLabel: some View {
-        Text("Tropka")
-            .font(.system(size: 26, weight: .bold, design: .rounded))
-            .foregroundStyle(Color.primary)
-            // The toolbar proposes a width, and at this size the word does not
-            // fit it — so SwiftUI did what it does to any text too long for its
-            // box and truncated it to "T…". `fixedSize` takes the width the word
-            // actually needs.
-            .fixedSize()
-            .accessibilityAddTraits(.isHeader)
     }
 
     /// Debounced so we log one search per query, not one per keystroke.
@@ -322,6 +306,7 @@ struct ExploreView: View {
             .refreshable {
                 Analytics.track(.exploreRefreshed)
                 vm.loadRoutes()
+                await loadMostOpened()
                 await loadNearby()
             }
         }
@@ -340,7 +325,10 @@ struct ExploreView: View {
                 Analytics.track(.routeOpened, [
                     "route_id": featured.id,
                     "route_title": featured.title,
-                    "source": "explore_featured"
+                    "source": "explore_featured",
+                    // Tells whether "most opened" picks better routes than the
+                    // daily rotation did.
+                    "featured_reason": mostOpened != nil ? "most_opened" : "rotation"
                 ])
             })
             .padding(.horizontal, 16)
@@ -495,14 +483,10 @@ struct ExploreView: View {
         }
     }
 
-    /// The featured route is already on screen; repeating it right below would
-    /// make a five-route catalogue look even smaller than it is.
-    private var listedRoutes: [TourRoute] {
-        guard !isSearching, selectedTag == nil, let featured = featuredRoute else {
-            return filteredRoutes
-        }
-        return filteredRoutes.filter { $0.id != featured.id }
-    }
+    /// Every route, the featured one included. It used to be left out because
+    /// it was already on screen, but then "All routes" was not all of them, and
+    /// a route vanished from the list the day it was featured.
+    private var listedRoutes: [TourRoute] { filteredRoutes }
 
     /// Only the selected chip carries a fill. Filling every chip made the screen
     /// read as a wall of coloured rectangles.

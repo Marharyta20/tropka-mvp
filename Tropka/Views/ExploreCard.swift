@@ -82,12 +82,32 @@ struct ExploreCard: View {
         .frame(height: 170)
         .clipped()
         .clipShape(RoundedRectangle(cornerRadius: 16))
-        .overlay(alignment: .topTrailing) { saveButton }
+        // Your own route cannot be saved — it is already yours, on Profile — so
+        // the bookmark there only invited a pointless tap. The corner says whose
+        // it is instead.
+        .overlay(alignment: .topTrailing) {
+            if route.isMine { ownBadge } else { saveButton }
+        }
         .overlay(alignment: .bottomLeading) {
             if vm.isWalked {
                 WalkedBadge(onCover: true).padding(10)
             }
         }
+    }
+
+    private var ownBadge: some View {
+        HStack(spacing: 4) {
+            Image(systemName: "person.fill")
+                .font(.caption2)
+            Text("Your route")
+                .font(.caption.bold())
+        }
+        .foregroundColor(.primary)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        .background(.ultraThinMaterial, in: Capsule())
+        .padding(10)
+        .accessibilityLabel("Your route")
     }
 
     private var saveButton: some View {
@@ -131,7 +151,7 @@ struct ExploreCard: View {
         HStack(spacing: 6) {
             if let author = route.authorName {
                 AvatarView(stored: route.authorAvatar, size: 20, userID: route.authorUID)
-                Text(author)
+                Text(route.isMine ? "You" : author)
                     .lineLimit(1)
                 Text("·")
             }
