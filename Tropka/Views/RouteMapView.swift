@@ -13,6 +13,8 @@ struct RouteMapView: View {
     @State private var selectedStopIndex = 0
     @State private var recenterTrigger = 0
     @State private var showList = false
+    /// Stops that have a spoken story; only those get a Listen button.
+    @State private var narratedPlaceIDs: Set<Int> = []
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
@@ -41,6 +43,11 @@ struct RouteMapView: View {
         }
         .onChange(of: vm.stops) { _, _ in
             Task { await vm.buildWalkingRoute() }
+        }
+        // Keyed on the stops, so it reruns when they arrive or change.
+        .task(id: vm.stops.map(\.placeID)) {
+            narratedPlaceIDs = await NarrationService.shared
+                .placesWithNarration(among: vm.stops.map(\.placeID))
         }
         .onChange(of: selectedStopIndex) { _, index in
             guard vm.stops.indices.contains(index) else { return }
@@ -85,7 +92,10 @@ struct RouteMapView: View {
         VStack(spacing: 10) {
             TabView(selection: $selectedStopIndex) {
                 ForEach(Array(vm.stops.enumerated()), id: \.element.id) { index, stop in
-                    StopCard(stop: stop, index: index, total: vm.stops.count)
+                    StopCard(stop: stop,
+                             index: index,
+                             total: vm.stops.count,
+                             hasNarration: narratedPlaceIDs.contains(stop.placeID))
                         .padding(.horizontal, 16)
                         .tag(index)
                 }
@@ -130,51 +140,63 @@ private struct StopCard: View {
     let stop: Stop
     let index: Int
     let total: Int
+    let hasNarration: Bool
 
     var body: some View {
-        NavigationLink {
-            PlaceDetailView(placeID: stop.placeID)
-        } label: {
-            HStack(spacing: 12) {
-                PlaceThumbnail(url: stop.photoURL,
-                               category: stop.category,
-                               thumbnailPixelSize: CGSize(width: 200, height: 200))
-                .frame(width: 64, height: 64)
-                .clipShape(RoundedRectangle(cornerRadius: 12))
+        // The Listen button sits beside the link, not inside it: a button
+        // nested in a NavigationLink's label competes with the link for the
+        // tap, and which one wins is not something to leave to chance.
+        HStack(spacing: 8) {
+            NavigationLink {
+                PlaceDetailView(placeID: stop.placeID)
+            } label: {
+                HStack(spacing: 12) {
+                    PlaceThumbnail(url: stop.photoURL,
+                                   category: stop.category,
+                                   thumbnailPixelSize: CGSize(width: 200, height: 200))
+                    .frame(width: 64, height: 64)
+                    .clipShape(RoundedRectangle(cornerRadius: 12))
 
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Stop \(index + 1) of \(total)")
-                        .font(.caption2.bold())
-                        .foregroundColor(.secondary)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Stop \(index + 1) of \(total)")
+                            .font(.caption2.bold())
+                            .foregroundColor(.secondary)
 
-                    Text(stop.name)
-                        .font(.subheadline.bold())
-                        .foregroundColor(.primary)
-                        .lineLimit(1)
+                        Text(stop.name)
+                            .font(.subheadline.bold())
+                            .foregroundColor(.primary)
+                            .lineLimit(1)
 
-                    HStack(spacing: 4) {
-                        Text("≈ \(stop.timeSpent) min")
-                        if let notes = stop.notes, !notes.isEmpty {
-                            Text("· \(notes)").lineLimit(1)
+                        HStack(spacing: 4) {
+                            Text("≈ \(stop.timeSpent) min")
+                            if let notes = stop.notes, !notes.isEmpty {
+                                Text("· \(notes)").lineLimit(1)
+                            }
                         }
+                        .font(.caption)
+                        .foregroundColor(.secondary)
                     }
-                    .font(.caption)
-                    .foregroundColor(.secondary)
+
+                    Spacer(minLength: 0)
+
+                    Image(systemName: "chevron.right")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
                 }
-
-                Spacer(minLength: 0)
-
-                Image(systemName: "chevron.right")
-                    .font(.caption)
-                    .foregroundColor(.secondary)
+                .contentShape(Rectangle())
             }
-            .padding(12)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .contentShape(Rectangle())
-            .background(Color(.systemBackground), in: RoundedRectangle(cornerRadius: 16))
-            .shadow(color: .black.opacity(0.08), radius: 6, y: 2)
+            .buttonStyle(.plain)
+
+            if hasNarration {
+                NarrationIconButton(placeID: stop.placeID,
+                                    placeName: stop.name,
+                                    surface: "route_map")
+            }
         }
-        .buttonStyle(.plain)
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color(.systemBackground), in: RoundedRectangle(cornerRadius: 16))
+        .shadow(color: .black.opacity(0.08), radius: 6, y: 2)
     }
 }
 

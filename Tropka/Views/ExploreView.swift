@@ -1,5 +1,4 @@
 import CoreLocation
-import SDWebImageSwiftUI
 import SwiftUI
 
 struct ExploreView: View {
@@ -539,20 +538,11 @@ private struct PlaceResultRow: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            Group {
-                if let url = place.photoURL {
-                    WebImage(url: url) { $0.resizable().scaledToFill() }
-                        placeholder: { Color(.systemGray5) }
-                } else {
-                    Color(.systemGray5)
-                        .overlay(
-                            Image(systemName: place.category.icon)
-                                .foregroundColor(.secondary)
-                        )
-                }
-            }
-            .frame(width: 50, height: 50)
-            .clipShape(RoundedRectangle(cornerRadius: 10))
+            PlaceThumbnail(url: place.photoURL,
+                           category: place.category,
+                           thumbnailPixelSize: CGSize(width: 150, height: 150))
+                .frame(width: 50, height: 50)
+                .clipShape(RoundedRectangle(cornerRadius: 10))
 
             VStack(alignment: .leading, spacing: 3) {
                 Text(place.name)

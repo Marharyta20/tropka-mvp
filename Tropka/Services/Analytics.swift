@@ -164,6 +164,15 @@ extension Analytics {
         case categoryOpened         = "category_opened"
         case placeLinkOpened        = "place_link_opened"
 
+        // Narration
+        // "Requested" is the tap on Listen, "started" is audio actually coming
+        // out. The gap between the two shows how many people the wait loses —
+        // the first listener of a place sits through the recording.
+        case narrationRequested     = "narration_requested"
+        case narrationStarted       = "narration_started"
+        case narrationCompleted     = "narration_completed"
+        case narrationFailed        = "narration_failed"
+
         // Map
         case mapSearched        = "map_searched"
         case mapPinTapped       = "map_pin_tapped"

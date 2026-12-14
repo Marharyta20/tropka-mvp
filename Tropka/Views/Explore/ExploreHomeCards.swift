@@ -84,16 +84,14 @@ struct NearbyPlaceCard: View {
 
     var body: some View {
         HStack(spacing: 0) {
-            Group {
-                if let url = place.photoURL {
-                    WebImage(url: url) { $0.resizable().scaledToFill() }
-                        placeholder: { Color(.systemGray5) }
-                } else {
-                    Color(.systemGray5)
-                }
-            }
-            .frame(width: 124, height: 124)
-            .clipped()
+            // Most places have no photo of their own yet, so the no-photo case is
+            // the common one, not the exception — it goes through the shared
+            // thumbnail so it gets the category card instead of a grey square.
+            PlaceThumbnail(url: place.photoURL,
+                           category: place.category,
+                           thumbnailPixelSize: CGSize(width: 372, height: 372))
+                .frame(width: 124, height: 124)
+                .clipped()
 
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 6) {

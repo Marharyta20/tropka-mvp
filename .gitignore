@@ -14,3 +14,8 @@ DerivedData/
 
 # macOS
 .DS_Store
+# Local secrets written by `elevenlabs onboard`
+/.env
+
+# Local data dumps used by tools/ (Foursquare / OSM extracts, 100+ MB)
+/data/

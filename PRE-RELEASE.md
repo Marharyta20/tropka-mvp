@@ -65,8 +65,10 @@ says what is blocked, why it was left for later, and what to do about it.
   `zoomInTrigger` / `zoomOutTrigger` on `MapboxMapView`.
 - They exist because pinch-zooming in the Simulator is awkward. Phones have
   fingers; every mainstream map app dropped these years ago.
-- **Do when:** before the App Store build — delete the `zoomButton` helper, the two
-  triggers, and `zoomIfNeeded` in the coordinator. `locateButton` stays.
+- **Do when:** the very last build before submission — kept for now because the
+  map cannot be tested in the Simulator without them. Delete the `zoomButton`
+  helper, the two triggers, and `zoomIfNeeded` in the coordinator. `locateButton`
+  stays.
 
 ### Associated Domains, and the strong-password flow it unlocks
 - The target has no entitlements file, so no `webcredentials:` association.
@@ -77,6 +79,39 @@ says what is blocked, why it was left for later, and what to do about it.
   Then add the Associated Domains capability with `webcredentials:tropka.app`,
   switch sign-up back to `.newPassword`, and test that focusing the password
   field *first* still works.
+
+## Audio guide
+
+### ElevenLabs narration — working, needs device checks
+- **State:** works end to end in the simulator (first narration recorded
+  2026-12-11). The `place-narration` Edge Function, the `place_narrations` table
+  (118 English rows seeded from places with a Wikipedia summary) and the
+  `narrations` bucket are live; the app shows a Listen button on those places
+  and on their stop cards on the route map. `ELEVENLABS_API_KEY` is set in the
+  Supabase function secrets. Keep the key restricted to Text to Speech and
+  give it a credit cap in the ElevenLabs dashboard.
+- **Keep the key out of the app:** it must not be referenced from
+  `Secrets.xcconfig` / Info.plist — the app talks to the Edge Function, never to
+  ElevenLabs.
+- **Before release:** play one narration on a real iPhone with the screen
+  locked — background audio and the lock-screen pause button cannot be checked
+  in the simulator. Also start one while Mapbox turn-by-turn navigation is
+  speaking; the two share an audio session and that combination is untested.
+- **Cost ceiling:** each place is recorded once, on first play, ~300–1800
+  characters. All 118 together are at most ~200k characters, usually far less.
+- **In the ElevenLabs account:** turn off "use my content for training" under
+  Privacy. Nothing personal is sent (only public text), but there is no reason
+  to leave it on.
+- **Copy:** the credit under the player ("Text: … · Wikipedia (CC BY-SA)") is a
+  licence condition; do not drop it when restyling.
+
+## Done
+
+- **`security definer` functions open to the REST API** — `record_place_view` now
+  needs an account, and the two trigger bodies
+  (`notify_route_author_of_review`, `sync_route_completed_count`) are callable by
+  nobody. Revoking EXECUTE does not stop a trigger firing; it only closes
+  `/rest/v1/rpc/`.
 
 ## Ideas parked
 

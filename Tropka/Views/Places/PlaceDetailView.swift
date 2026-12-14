@@ -19,6 +19,10 @@ struct PlaceDetailView: View {
     @State private var showAddToRoute = false
     @State private var showAllHours = false
     @State private var errorMessage: String?
+    /// Whether this place has a spoken story. Looked up separately from the
+    /// place itself: the Listen bar is an extra, and must neither delay the
+    /// screen nor take it down when the lookup fails.
+    @State private var hasNarration = false
 
     private var shown: PlaceDetails? { place ?? preloaded }
 
@@ -29,6 +33,12 @@ struct PlaceDetailView: View {
                     hero(shown)
                     header(shown)
                     actions(shown)
+                    if hasNarration {
+                        NarrationBar(placeID: shown.id,
+                                     placeName: shown.name,
+                                     surface: "place_details")
+                            .padding(.horizontal, 20)
+                    }
                     if let summary = shown.summary {
                         about(summary, place: shown)
                     }
@@ -64,6 +74,11 @@ struct PlaceDetailView: View {
         }
         .trackScreen("PlaceDetails", ["place_id": placeID])
         .task { await load() }
+        .task {
+            hasNarration = await NarrationService.shared
+                .placesWithNarration(among: [placeID])
+                .contains(placeID)
+        }
     }
 
     // MARK: - Sections
