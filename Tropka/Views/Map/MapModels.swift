@@ -97,8 +97,9 @@ struct Place: Identifiable {
     let name: String
     let category: PlaceCategory
     let coordinates: CLLocationCoordinate2D
-    let rating: Double
-    let reviewCount: Int
+    /// How notable the place is (`places.prominence`, our own data only). Decides
+    /// which overlapping pin wins and which pins carry their name when zoomed out.
+    let prominence: Int
     /// nil when we couldn't determine today's status from opening_hours (missing/malformed data)
     let isOpenNow: Bool?
     let tags: [String]

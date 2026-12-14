@@ -475,8 +475,9 @@ struct MapboxMapView: UIViewRepresentable {
             }
 
             let ranked = places.sorted { left, right in
-                if left.reviewCount != right.reviewCount { return left.reviewCount > right.reviewCount }
-                return left.rating > right.rating
+                if left.prominence != right.prominence { return left.prominence > right.prominence }
+                // Stable among equals, so pins do not swap places between redraws.
+                return left.id < right.id
             }
 
             let groupRadius = groupRadiusPx * metresPerPixel
@@ -509,15 +510,17 @@ struct MapboxMapView: UIViewRepresentable {
                 }
             }
 
-            // How famous a place must be to carry its name. Pulled back as the user
+            // How notable a place must be to carry its name. Pulled back as the user
             // zooms out, so the overview reads "Palace of Culture, Łazienki, Old Town"
-            // rather than a field of anonymous dots.
+            // rather than a field of anonymous dots. Prominence points: Wikipedia
+            // article 30, Wikimedia photo 20, each public route 15 — so 50 means
+            // "has an article and a photo", 30 "has an article", 20 "has a photo".
             let nameThreshold: Int
             switch zoom {
-            case ..<12:     nameThreshold = 6000
-            case 12..<13.5: nameThreshold = 3000
-            case 13.5..<15: nameThreshold = 800
-            default:        nameThreshold = 250
+            case ..<12:     nameThreshold = 50
+            case 12..<13.5: nameThreshold = 30
+            case 13.5..<15: nameThreshold = 20
+            default:        nameThreshold = 1
             }
             // Once the map is this close the pins have already separated, so holding
             // names back only makes the user tap each one to find out what it is.
@@ -525,7 +528,7 @@ struct MapboxMapView: UIViewRepresentable {
 
             var items: [Item] = groups.map { .group($0) }
             for place in singles {
-                items.append(.single(place, labelled: nameEverything || place.reviewCount >= nameThreshold))
+                items.append(.single(place, labelled: nameEverything || place.prominence >= nameThreshold))
             }
             return items
         }

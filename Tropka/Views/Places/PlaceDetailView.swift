@@ -114,8 +114,6 @@ struct PlaceDetailView: View {
                     .font(.caption)
                     .foregroundColor(Color(place.category.color))
 
-                GoogleRating(rating: place.rating, sourceURL: place.sourceURL)
-
                 if let price = place.priceRange {
                     Text(price).font(.caption).foregroundColor(.secondary)
                 }

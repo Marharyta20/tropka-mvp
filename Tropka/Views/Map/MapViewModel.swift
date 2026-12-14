@@ -104,15 +104,12 @@ final class MapViewModel: ObservableObject {
         let name: String
         let lat: Double?
         let lng: Double?
-        let ratingScore: Double?
-        let ratingReviews: Int?
+        let prominence: Int?
         let photoUrl: String?
         let categoryId: Int?
 
         enum CodingKeys: String, CodingKey {
-            case id, name, lat, lng
-            case ratingScore   = "rating_score"
-            case ratingReviews = "rating_reviews"
+            case id, name, lat, lng, prominence
             case photoUrl      = "photo_url"
             case categoryId    = "category_id"
         }
@@ -126,7 +123,7 @@ final class MapViewModel: ObservableObject {
         while true {
             let rows: [PlaceRow] = try await supabase
                 .from("places")
-                .select("id, name, lat, lng, rating_score, rating_reviews, photo_url, category_id")
+                .select("id, name, lat, lng, prominence, photo_url, category_id")
                 .eq("is_listed", value: true)
                 .order("id")
                 .range(from: offset, to: offset + pageSize - 1)
@@ -150,8 +147,7 @@ final class MapViewModel: ObservableObject {
             name: row.name,
             category: row.categoryId.flatMap(PlaceCategory.init(rawValue:)) ?? .other,
             coordinates: CLLocationCoordinate2D(latitude: lat, longitude: lng),
-            rating: row.ratingScore ?? 0,
-            reviewCount: row.ratingReviews ?? 0,
+            prominence: row.prominence ?? 0,
             isOpenNow: nil,
             tags: [],
             photoURL: row.photoUrl.flatMap(URL.init)

@@ -13,6 +13,9 @@ struct PlaceSheet: View {
     @State private var relatedRoutes: [TourRoute] = []
     @State private var isLoadingRoutes = false
     @State private var showAddToRoute = false
+    /// Whether this place has a spoken story. Looked up on its own, so the Listen
+    /// button can sit on the first detent without waiting for the full details.
+    @State private var hasNarration = false
 
     private var placeID: Int? { Int(place.id) }
 
@@ -71,6 +74,20 @@ struct PlaceSheet: View {
             relatedRoutes = routes ?? []
             isLoadingRoutes = false
         }
+        .task {
+            guard let placeID else { return }
+            hasNarration = await NarrationService.shared
+                .placesWithNarration(among: [placeID])
+                .contains(placeID)
+        }
+        // Closing the card — swiping it away or tapping another pin — ends this
+        // place's story. Attached to the NavigationStack, not to the content
+        // inside it, so opening Details within the card does not count as
+        // closing it.
+        .onDisappear {
+            guard let placeID else { return }
+            NarrationPlayer.shared.stop(ifPlaying: placeID)
+        }
     }
 
     // MARK: - Sections
@@ -85,8 +102,6 @@ struct PlaceSheet: View {
                 Label(place.category.displayName, systemImage: place.category.icon)
                     .font(.caption)
                     .foregroundColor(Color(place.category.color))
-
-                GoogleRating(rating: place.rating, sourceURL: details?.sourceURL)
 
                 if let isOpen = details?.isOpenNow {
                     Text(isOpen ? "Open now" : "Closed")
@@ -133,6 +148,14 @@ struct PlaceSheet: View {
                         "source": "map_sheet"
                     ])
                 })
+            }
+
+            // On the first detent, so the story is one tap from the pin — the
+            // point is to listen while standing in front of the place.
+            if hasNarration, let placeID {
+                NarrationIconButton(placeID: placeID,
+                                    placeName: place.name,
+                                    surface: "map_sheet")
             }
         }
         .padding(.horizontal, 20)

@@ -68,28 +68,31 @@ struct PlaceDetails: Identifiable, Equatable {
 // MARK: - Sorting
 
 enum PlaceSort: String, CaseIterable, Identifiable {
-    case rating
+    /// By `places.prominence` — a score built only from Tropka's own data
+    /// (Wikipedia article, Wikimedia photo, routes through it, views). It used
+    /// to be Google's star rating, which the catalogue no longer stores.
+    case popular
     case name
 
     var id: String { rawValue }
 
     var title: String {
         switch self {
-        case .rating: return "Top rated"
+        case .popular: return "Popular"
         case .name:   return "A–Z"
         }
     }
 
     var icon: String {
         switch self {
-        case .rating: return "star"
+        case .popular: return "flame"
         case .name:   return "textformat.abc"
         }
     }
 
     var column: String {
         switch self {
-        case .rating: return "rating_score"
+        case .popular: return "prominence"
         case .name:   return "name"
         }
     }

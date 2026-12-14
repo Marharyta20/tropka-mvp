@@ -172,6 +172,8 @@ extension Analytics {
         case narrationStarted       = "narration_started"
         case narrationCompleted     = "narration_completed"
         case narrationFailed        = "narration_failed"
+        /// Cut off by closing the place card, not by the user pressing pause.
+        case narrationStopped       = "narration_stopped"
 
         // Map
         case mapSearched        = "map_searched"

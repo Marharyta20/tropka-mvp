@@ -107,6 +107,16 @@ says what is blocked, why it was left for later, and what to do about it.
 
 ## Done
 
+- **Google content removed from `places`** (2026-12-14,
+  `20261214_remove_google_content.sql`, run by hand in the SQL Editor — it is not
+  in Supabase's migration history). Ratings, review counts, review quotes,
+  Google summaries, Google attributes, price levels, opening hours and the Google
+  Maps links are gone; the 2026-09-29 photo backup was dropped. Map ranking and
+  the "Popular" sort now use `places.prominence`, built from our own data.
+  **Still from Google:** names, addresses, coordinates, websites, phones, tags —
+  to be replaced from OSM / Foursquare after release. **Follow-up:** drop the
+  emptied columns together with the selects that still read them.
+
 - **`security definer` functions open to the REST API** — `record_place_view` now
   needs an account, and the two trigger bodies
   (`notify_route_author_of_review`, `sync_route_completed_count`) are callable by

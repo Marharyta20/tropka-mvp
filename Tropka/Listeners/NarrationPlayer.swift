@@ -78,6 +78,14 @@ final class NarrationPlayer: ObservableObject {
         phase = .idle
     }
 
+    /// Stops the player only if it is busy with this place, so closing one
+    /// place's card never cuts off a story started somewhere else.
+    func stop(ifPlaying placeID: Int) {
+        guard self.placeID == placeID, phase != .idle else { return }
+        Analytics.track(.narrationStopped, ["place_id": placeID, "surface": surface])
+        stop()
+    }
+
     private func pause() {
         player?.pause()
         phase = .paused

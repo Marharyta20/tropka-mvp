@@ -227,7 +227,8 @@ final class PlacesService {
             .lte("lat", value: latitude + latitudeSpan)
             .gte("lng", value: longitude - longitudeSpan)
             .lte("lng", value: longitude + longitudeSpan)
-            .order("rating_score", ascending: false, nullsFirst: false)
+            .order("prominence", ascending: false)
+            .order("id", ascending: true)
             .limit(limit)
             .execute()
             .value

@@ -8,7 +8,7 @@ final class PlacesFeedViewModel: ObservableObject {
     @Published var places: [PlaceDetails] = []
     @Published var query = ""
     @Published var categories: Set<PlaceCategory> = []
-    @Published var sort: PlaceSort = .rating
+    @Published var sort: PlaceSort = .popular
     /// Applied to what is already loaded, not to the query — opening hours live in
     /// a JSON blob that Postgres can't filter on cheaply.
     @Published var openNowOnly = false
@@ -29,6 +29,13 @@ final class PlacesFeedViewModel: ObservableObject {
 
     var visible: [PlaceDetails] {
         openNowOnly ? places.filter { $0.isOpenNow == true } : places
+    }
+
+    /// Whether any loaded place knows its opening hours. The Google hours were
+    /// removed and open-data hours are not imported yet, so until they are the
+    /// "Open now" filter could only ever show an empty list — it stays hidden.
+    var hasOpeningHours: Bool {
+        places.contains { $0.isOpenNow != nil }
     }
 
     /// Points the feed at a new filter from outside it, before it is shown.
@@ -181,12 +188,14 @@ struct PlacesFeedView: View {
                 }
                 .buttonStyle(.bordered)
 
-                Toggle(isOn: $vm.openNowOnly) {
-                    Label("Open now", systemImage: "clock")
-                        .font(.caption)
+                if vm.hasOpeningHours {
+                    Toggle(isOn: $vm.openNowOnly) {
+                        Label("Open now", systemImage: "clock")
+                            .font(.caption)
+                    }
+                    .toggleStyle(.button)
+                    .buttonStyle(.bordered)
                 }
-                .toggleStyle(.button)
-                .buttonStyle(.bordered)
 
                 if !vm.categories.isEmpty {
                     Button("Clear") { vm.categories = [] }

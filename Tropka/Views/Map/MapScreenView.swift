@@ -47,7 +47,7 @@ struct MapScreenView: View {
                         "place_id": place.id,
                         "place_name": place.name,
                         "category": place.category.displayName,
-                        "rating": place.rating
+                        "prominence": place.prominence
                     ])
                     show(place)
                 },
